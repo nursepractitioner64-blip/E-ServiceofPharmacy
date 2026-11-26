@@ -66,7 +66,6 @@ function parseTable(text, options = {}) {
   const header = safeSplit(lines[0], delimiter)
     .map(normalizeKey);
 
-  console.log("HEADER =>", header);
 
   const rows = [];
 
@@ -101,11 +100,8 @@ function parseTable(text, options = {}) {
     rows.push(obj);
   }
 
+  // ไม่ log ตัวอย่างแถว เพราะไฟล์ 43 แฟ้มมีข้อมูลส่วนบุคคลของผู้ป่วย (CID, ชื่อ, วันเกิด)
   console.log("ROWS:", rows.length);
-
-  if (rows.length) {
-    console.log("SAMPLE:", rows[0]);
-  }
 
   return rows;
 }

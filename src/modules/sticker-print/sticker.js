@@ -1,6 +1,7 @@
 /*
  * Sticker Print
- * Single source of truth:
+ * Vaccine sticker source:
+ *   VACCINE_MOVEMENT (same stock ledger used by E-StockScan DISPENSE)
  *   GET /sticker-print/api/movement
  */
 

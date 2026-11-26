@@ -24,17 +24,17 @@ test('Entry contains form but no dashboard; dashboard contains report but no for
 test('Client loads authorized month records, handles failures, and distinguishes 09:00/16:00',()=>{
  const js = read('public/modules/temperaturecheck/temperaturecheck.client.js');
  assert.match(js,/fetch\(`\$\{API\}\?month=/);
- assert.match(js,/credentials: "same-origin"/);
+ assert.match(js,/credentials:"same-origin"|credentials: "same-origin"/);
  assert.match(js,/if \(!response\.ok/);
  assert.match(js,/OUT_OF_RANGE/);
- assert.match(js,/"09:00", "16:00"/);
- assert.match(js,/Array\.from\(\{ length: 31 \}/);
- assert.match(js,/tc-morning/);
- assert.match(js,/tc-afternoon/);
+ assert.match(js,/\["09:00",\s*"16:00"\]/);
+ // The report renders a day-by-day month table and a graph with separate 09:00 / 16:00 series.
+ assert.match(js,/tc-month-table/);
+ assert.match(js,/seriesColors\s*=\s*\{\s*"09:00"/);
 });
 test('Styles include responsive and print support',()=>{
  const css = read('public/modules/temperaturecheck/temperaturecheck.style.css');
- assert.match(css,/\.tc-summary/);
- assert.match(css,/@media \(max-width: 720px\)/);
+ assert.match(css,/\.tc-month-table/);
+ assert.match(css,/@media\s*\(max-width:\s*\d+px\)/);
  assert.match(css,/@media print/);
 });

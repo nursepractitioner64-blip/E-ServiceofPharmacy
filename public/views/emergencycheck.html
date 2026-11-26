@@ -10,7 +10,39 @@
     <h1>Emergency Checklist</h1>
     <p>ระบบตรวจสอบอุปกรณ์ฉุกเฉิน เวชภัณฑ์ และวันหมดอายุ</p>
   </div>
+
+  <!-- สลับระบบ / ทางลัด (ใช้ data-route ของ Router กลาง) -->
+  <div class="stock-header-actions">
+    <button type="button" class="ems-check-btn ems-check-btn-outline" data-route="dailycheck">
+      <i class="fa-solid fa-clipboard-check"></i>
+      Daily Check
+    </button>
+    <button type="button" class="ems-check-btn ems-check-btn-outline" data-route="controlled-drug">
+      <i class="fa-solid fa-pills"></i>
+      Controlled Drug
+    </button>
+  </div>
 </div>
+
+<!-- ================= SUMMARY (สาขาที่กำลังปฏิบัติงาน) ================= -->
+<section class="ems-check-summary" aria-label="Emergency Checklist Summary">
+  <div class="ems-check-card">
+    <div class="ems-check-icon blue"><i class="fa-solid fa-boxes-stacked"></i></div>
+    <div><h2 id="totalItems">—</h2><p>รายการทั้งหมด</p></div>
+  </div>
+  <div class="ems-check-card">
+    <div class="ems-check-icon green"><i class="fa-solid fa-check"></i></div>
+    <div><h2 id="readyItems">—</h2><p>พร้อมใช้งาน</p></div>
+  </div>
+  <div class="ems-check-card">
+    <div class="ems-check-icon orange"><i class="fa-solid fa-triangle-exclamation"></i></div>
+    <div><h2 id="missingItems">—</h2><p>ไม่ครบตามกำหนด</p></div>
+  </div>
+  <div class="ems-check-card">
+    <div class="ems-check-icon red"><i class="fa-solid fa-clock"></i></div>
+    <div><h2 id="expireItems">—</h2><p>ใกล้หมดอายุ (90 วัน)</p></div>
+  </div>
+</section>
 
 <!-- ================= MENU: 5 HORIZONTAL CARDS ================= -->
 <section class="ems-check-menu" aria-label="Emergency Checklist Navigation">

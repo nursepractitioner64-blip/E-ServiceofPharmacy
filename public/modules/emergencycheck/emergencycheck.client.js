@@ -1,127 +1,74 @@
-
 /*********************************************************
 FILE:
 modules/emergencycheck/emergencycheck.client.js
+
+หน้า Emergency Checklist
+- แสดงสรุปสถานะของสาขาที่กำลังปฏิบัติงาน (/api/dashboard/system → emergency)
+- ฝังตาราง Daily Emergency Report จาก dailycheck module
+- เมนูทั้งหมดใช้ data-route ของ Router กลาง (app.js) ไม่ผูก event เอง
 *********************************************************/
+
+let dailyModule = null;
 
 export async function init() {
-  await loadSystemSummary();
-
   console.log("🚨 Emergency Checklist Module Loaded");
 
-  bindEvents();
-
-
-  const dailyModule = await import(
-    "/modules/dailycheck/dailycheck.client.js?t=" + Date.now()
-  );
-
-  await dailyModule.init();
-
+  // โหลดสรุปและตาราง Daily Check พร้อมกัน ไม่ให้ส่วนหนึ่งล้มแล้วอีกส่วนไม่แสดง
+  await Promise.all([
+    loadSystemSummary(),
+    loadDailyReport()
+  ]);
 }
 
-
-/*********************************************************
-BIND EVENTS
-*********************************************************/
-
-function bindEvents() {
-
-  /* ================= SCAN QR ================= */
-
-  const scanBtn =
-    document.querySelector("#scanQrBtn");
-
-  scanBtn?.addEventListener("click", () => {
-
-    console.log("📷 OPEN QR SCANNER");
-
-    alert("เปิดระบบสแกน QR");
-
-  });
-
-
-  /* ================= SAVE ================= */
-
-  const saveBtn =
-    document.querySelector("#saveChecklistBtn");
-
-  saveBtn?.addEventListener("click", async () => {
-
-    try {
-
-      console.log("💾 SAVE CHECKLIST");
-
-      saveBtn.disabled = true;
-
-      saveBtn.innerHTML = `
-        <i class="fa-solid fa-spinner fa-spin"></i>
-        กำลังบันทึก...
-      `;
-
-      const response = await fetch("/api/emergencycheck/save", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          timestamp: new Date().toISOString()
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      alert("บันทึกข้อมูลสำเร็จ");
-
-    } catch (err) {
-
-      console.error(err);
-
-      alert("เกิดข้อผิดพลาด");
-
-    } finally {
-
-      saveBtn.disabled = false;
-
-      saveBtn.innerHTML = `
-        <i class="fa-solid fa-check"></i>
-        บันทึก
-      `;
-
+export async function destroy() {
+  try {
+    if (typeof dailyModule?.destroy === "function") {
+      await dailyModule.destroy();
     }
+  } finally {
+    dailyModule = null;
+  }
+}
 
-  });
-
+async function loadDailyReport() {
+  try {
+    dailyModule = await import(
+      "/modules/dailycheck/dailycheck.client.js?t=" + Date.now()
+    );
+    await dailyModule.init();
+  } catch (error) {
+    console.error("❌ Daily Emergency Report load failed:", error);
+  }
 }
 
 /* =========================================================
-   LIVE SYSTEM SUMMARY
+   LIVE SYSTEM SUMMARY (สาขาปัจจุบัน)
 ========================================================= */
 
 async function loadSystemSummary() {
   try {
-    const response = await fetch("/api/dashboard/system");
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(`/api/dashboard/system?t=${Date.now()}`, {
+      credentials: "same-origin",
+      cache: "no-store"
+    });
+
+    const json = await response.json().catch(() => ({}));
+
+    if (!response.ok || json.success === false) {
+      throw new Error(json.message || `HTTP ${response.status}`);
     }
 
-    const data = await response.json();
-
-    const summary = data?.data || data?.summary || data || {};
+    const summary = json?.data?.emergency || {};
 
     const set = (id, value) => {
       const el = document.getElementById(id);
-      if (el && value !== undefined && value !== null) {
-        el.textContent = value;
-      }
+      if (el) el.textContent = Number.isFinite(Number(value)) ? String(value) : "—";
     };
 
-    set("totalItems", summary.total);
-    set("readyItems", summary.ready);
-    set("missingItems", summary.missing);
-    set("expireItems", summary.expire);
+    set("totalItems", summary.totalItems);
+    set("readyItems", summary.readyItems);
+    set("missingItems", summary.missingItems);
+    set("expireItems", summary.expiringItems);
   } catch (error) {
     console.error("❌ Emergency dashboard load failed:", error);
   }

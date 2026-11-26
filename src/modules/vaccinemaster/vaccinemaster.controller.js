@@ -804,7 +804,9 @@ const data =
 
   await service.getVaccineStock(
 
-    code
+    code,
+
+    req.authBranchId
 
   );
 
@@ -1232,7 +1234,9 @@ const result =
 
     target,
 
-    remark
+    remark,
+
+    branchId: req.authBranchId
 
   });
 
@@ -1339,9 +1343,47 @@ return res.status(
    GET /api/vaccine-master/stock/movements
 ========================================================= */
 
+/* =========================================================
+GET SINGLE VACCINE MASTER
+GET /api/vaccine-master/:code
+========================================================= */
+
+async function getVaccineMasterByCode(req, res) {
+  try {
+    const code = clean(req.params?.code);
+
+    if (!code) {
+      return res.status(400).json({
+        success: false,
+        message: "กรุณาระบุ CODE"
+      });
+    }
+
+    const data = await service.findVaccineByCode(code);
+
+    if (!data) {
+      return res.status(404).json({
+        success: false,
+        message: `ไม่พบวัคซีนรหัส ${code}`
+      });
+    }
+
+    return res.json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    return sendError(
+      res,
+      error,
+      "ไม่สามารถโหลดข้อมูลวัคซีนได้"
+    );
+  }
+}
+
 async function getVaccineDispenseHistory(req, res) {
   try {
-    const data = await service.getVaccineDispenseHistory();
+    const data = await service.getVaccineDispenseHistory(req.authBranchId);
 
     return res.json({
       success: true,
@@ -1365,6 +1407,7 @@ async function getVaccineDispenseHistory(req, res) {
 
 module.exports = {
   getVaccineMaster,
+  getVaccineMasterByCode,
   createVaccineMaster,
   updateVaccineMaster,
   deleteVaccineMaster,

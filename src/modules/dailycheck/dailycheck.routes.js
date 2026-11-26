@@ -157,6 +157,22 @@ function parseDate(value) {
 
 
 /* =====================================================
+   CALENDAR PARTS (Asia/Bangkok)
+   - ค่าที่มี timezone ชัดเจน (ISO ...Z หรือ +07:00) → แปลงเป็นวันที่ไทย
+   - ค่าแบบ wall-clock ไม่มี timezone (เช่น 26/11/2026 08:30) → ใช้ตามตัวเลขเดิม
+===================================================== */
+
+function calendarParts(rawValue, date) {
+  const text = String(rawValue ?? "").trim();
+  if (/\d{4}-\d{2}-\d{2}T.*(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(text)) {
+    const parts = getBangkokDateParts(date);
+    return { y: parts.year, m: parts.month, day: parts.day };
+  }
+  return { y: date.getFullYear(), m: date.getMonth() + 1, day: date.getDate() };
+}
+
+
+/* =====================================================
    GET DAILY CHECK
    GET /api/dailycheck?month=9&year=2026
 ===================================================== */
@@ -176,14 +192,14 @@ router.get("/", requireBranch, async (req, res) => {
     const month =
       Number(
         req.query.month ||
-        (now.getMonth() + 1)
+        getBangkokDateParts(now).month
       );
 
 
     const year =
       Number(
         req.query.year ||
-        now.getFullYear()
+        getBangkokDateParts(now).year
       );
 
 
@@ -417,16 +433,14 @@ router.get("/", requireBranch, async (req, res) => {
       }
 
 
-      const y =
-        d.getFullYear();
-
-
-      const m =
-        d.getMonth() + 1;
-
-
-      const day =
-        d.getDate();
+      // วันที่ต้องอิงเวลาไทย (Asia/Bangkok) เสมอ
+      // ค่าที่บันทึกใหม่เป็น ISO UTC (ลงท้าย Z) ถ้าใช้ getDate() ของ Server ที่เป็น UTC
+      // (เช่นบน Render) การตรวจช่วง 00:00–06:59 น. จะถูกนับเป็นวันก่อนหน้า
+      const { y, m, day } =
+        calendarParts(
+          timeValue,
+          d
+        );
 
 
       // =================================================
@@ -1062,3 +1076,5 @@ router.post(
 
 
 module.exports = router;
+// Exposed for unit tests (Bangkok calendar bucketing).
+module.exports.calendarParts = calendarParts;

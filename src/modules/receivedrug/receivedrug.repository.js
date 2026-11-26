@@ -66,7 +66,7 @@ async (data) => {
       TARGET: "DRUG_STORE",
       USER: data.user,
       TIME: new Date()
-        .toLocaleString("th-TH"),
+        .toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }),
       REMARK: data.supplier,
       LOCATION: "คลังยากลาง"
     }

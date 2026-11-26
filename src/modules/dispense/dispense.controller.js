@@ -41,10 +41,14 @@ message:"No file"
 
 }
 
+const branch =
+await getCurrentBranch(req);
+
 const result =
 await service
 .uploadDrugOpd(
-req.file.buffer
+req.file.buffer,
+branch
 );
 
 console.log(
@@ -69,7 +73,7 @@ err.stack
 );
 
 return res
-.status(500)
+.status(err.status || 500)
 .json({
 ok:false,
 message:

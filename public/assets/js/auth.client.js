@@ -113,10 +113,14 @@ export async function chooseBranch(user = currentUser, { initial = false } = {})
     const data = await request('/api/branches/selection', { cache: 'no-store' });
     const branches = data.data || [];
     const saved = localStorage.getItem(branchStorageKey(user)) || '';
-    const rememberedId = data.currentBranchId || saved;
+    // A legacy "ALL" value is ignored: branch-scoped modules require a real BRANCH_ID.
+    const savedBranchId = saved && saved !== 'ALL' ? saved : '';
+    const rememberedId = data.currentBranchId || savedBranchId;
     let chosen = branches.find(b => b.branchId === rememberedId) || null;
     // Staff assigned to exactly one active branch never needs to choose manually.
     if (user?.role !== 'ADMIN' && branches.length === 1) chosen = branches[0];
+    // Admin recovers to the first active branch when nothing valid is remembered.
+    if (user?.role === 'ADMIN' && !chosen && branches.length) chosen = branches[0];
     if (chosen && initial) {
       const selected = await request('/api/branches/selection', { method: 'POST', body: JSON.stringify({ branchId: chosen.branchId }) });
       currentBranch = { branchId: selected.currentBranchId, name: selected.currentBranchName };
@@ -124,11 +128,10 @@ export async function chooseBranch(user = currentUser, { initial = false } = {})
       renderCurrentBranch();
       return currentBranch;
     }
-    if (user?.role === 'ADMIN' && rememberedId === 'ALL') {
-      const selected = await request('/api/branches/selection', { method: 'POST', body: JSON.stringify({ branchId: 'ALL' }) });
-      currentBranch = { branchId: 'ALL', name: selected.currentBranchName };
-      renderCurrentBranch();
-      return currentBranch;
+    if (!branches.length) {
+      throw new Error(user?.role === 'ADMIN'
+        ? 'ยังไม่มีสาขาที่เปิดใช้งาน กรุณาเพิ่มสาขาในเมนูจัดการสาขา'
+        : 'บัญชีนี้ยังไม่ได้รับมอบหมายสาขา กรุณาติดต่อ Admin');
     }
     return await new Promise(resolve => {
       pendingBranchResolve = resolve;
@@ -138,18 +141,16 @@ export async function chooseBranch(user = currentUser, { initial = false } = {})
       const cancel = $('branch-select-cancel');
       const error = $('branch-select-error');
       let selectedId = chosen?.branchId || '';
-      if (user?.role === 'ADMIN' && rememberedId === 'ALL') selectedId = 'ALL';
       if (error) { error.hidden = true; error.textContent = ''; }
       if (options) {
         options.innerHTML = branches.map(b => `<button type="button" class="branch-option ${b.branchId === selectedId ? 'selected' : ''}" data-branch-id="${escapeHtml(b.branchId)}"><span class="branch-option-icon"><i class="fa-solid fa-hospital"></i></span><span class="branch-option-name">${escapeHtml(b.name)}</span><i class="fa-solid fa-circle-check branch-option-check"></i></button>`).join('');
-        if (user?.role === 'ADMIN') options.insertAdjacentHTML('beforeend', `<button type="button" class="branch-option ${selectedId === 'ALL' ? 'selected' : ''}" data-branch-id="ALL"><span class="branch-option-icon"><i class="fa-solid fa-layer-group"></i></span><span class="branch-option-name">ภาพรวมทุกสาขา <small class="d-block text-muted">ดูข้อมูลได้ แต่ต้องเลือกสาขาจริงก่อนบันทึก</small></span><i class="fa-solid fa-circle-check branch-option-check"></i></button>`);
       }
       if (confirm) confirm.disabled = !selectedId;
       if (cancel) cancel.hidden = !!initial;
       if (screen) screen.hidden = false;
       const cleanup = () => { options?.removeEventListener('click', onOption); confirm?.removeEventListener('click', onConfirm); cancel?.removeEventListener('click', onCancel); if (screen) screen.hidden = true; pendingBranchResolve = null; };
       const onOption = e => { const button = e.target.closest('[data-branch-id]'); if (!button) return; selectedId = button.dataset.branchId; options.querySelectorAll('.branch-option').forEach(el => el.classList.toggle('selected', el === button)); if (confirm) confirm.disabled = false; };
-      const onConfirm = async () => { if (!selectedId || !confirm) return; confirm.disabled = true; try { const result = await request('/api/branches/selection', { method: 'POST', body: JSON.stringify({ branchId: selectedId }) }); currentBranch = { branchId: result.currentBranchId, name: result.currentBranchName }; if (selectedId !== 'ALL') localStorage.setItem(branchStorageKey(user), selectedId); else localStorage.setItem(branchStorageKey(user), 'ALL'); renderCurrentBranch(); cleanup(); resolve(currentBranch); } catch (err) { if (error) { error.textContent = err.message; error.hidden = false; } confirm.disabled = false; } };
+      const onConfirm = async () => { if (!selectedId || !confirm) return; confirm.disabled = true; try { const result = await request('/api/branches/selection', { method: 'POST', body: JSON.stringify({ branchId: selectedId }) }); currentBranch = { branchId: result.currentBranchId, name: result.currentBranchName }; localStorage.setItem(branchStorageKey(user), currentBranch.branchId); renderCurrentBranch(); cleanup(); resolve(currentBranch); } catch (err) { if (error) { error.textContent = err.message; error.hidden = false; } confirm.disabled = false; } };
       const onCancel = () => { cleanup(); resolve(null); };
       options?.addEventListener('click', onOption); confirm?.addEventListener('click', onConfirm); cancel?.addEventListener('click', onCancel);
     });

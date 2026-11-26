@@ -30,13 +30,14 @@ router.get('/selection', requireAuth, async (req, res) => {
 
 router.post('/selection', requireAuth, async (req, res) => {
   try {
-    const user = await effectiveUser(req);
     const branchId = String(req.body?.branchId || '').trim();
-    if (branchId === 'ALL' && user.role === 'ADMIN') {
-      await auth.setSessionBranch(req, 'ALL');
-      return res.json({ ok: true, currentBranchId: 'ALL', currentBranchName: 'ภาพรวมทุกสาขา' });
+    // A cross-branch "ALL" context is not supported consistently by branch-scoped
+    // modules (they return BRANCH_REQUIRED), so every user must select a real branch.
+    if (branchId.toUpperCase() === 'ALL') {
+      return res.status(400).json({ ok: false, message: 'กรุณาเลือกสาขาที่ต้องการดูข้อมูล (ยังไม่รองรับภาพรวมทุกสาขา)' });
     }
     if (!branchId) return res.status(400).json({ ok: false, message: 'กรุณาเลือกสาขา' });
+    const user = await effectiveUser(req);
     const branches = await service.listBranches({ includeInactive: false });
     const branch = branches.find(b => b.BRANCH_ID === branchId);
     if (!branch) return res.status(404).json({ ok: false, message: 'ไม่พบสาขาหรือสาขาปิดใช้งานแล้ว' });

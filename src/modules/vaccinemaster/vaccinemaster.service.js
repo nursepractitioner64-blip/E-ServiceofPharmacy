@@ -43,8 +43,8 @@ async function getNextMovementId() {
   return repository.getNextMovementId();
 }
 
-async function getVaccineStock(code) {
-  return repository.getVaccineStock(code);
+async function getVaccineStock(code, branchId) {
+  return repository.getVaccineStock(code, branchId);
 }
 
 async function createVaccineStock(data = {}) {
@@ -66,9 +66,11 @@ async function createVaccineStock(data = {}) {
     location: clean(data.location),
     target: clean(data.target),
     remark: clean(data.remark),
+    branchId: clean(data.branchId),
     qty: Number(data.qty)
   };
 
+  if (!normalized.branchId) throw new Error("ไม่พบสาขาปฏิบัติงาน กรุณาเลือกสาขาก่อนบันทึก");
   if (!normalized.code) throw new Error("กรุณาระบุ CODE");
   if (!normalized.name) throw new Error("กรุณาระบุ NAME");
   if (!Number.isFinite(normalized.qty) || normalized.qty <= 0) {
@@ -84,8 +86,8 @@ async function createVaccineStock(data = {}) {
 }
 
 
-async function getVaccineDispenseHistory() {
-  return repository.getVaccineDispenseHistory();
+async function getVaccineDispenseHistory(branchId) {
+  return repository.getVaccineDispenseHistory(branchId);
 }
 
 

@@ -187,9 +187,36 @@ async function ensureSheet() {
   })().catch(error => { initPromise = null; throw error; });
   return initPromise;
 }
+// Short-lived cache for the BRANCH master. requireBranch() calls listBranches() on
+// every protected request; caching avoids one Google Sheets read per API call
+// (the Sheets API quota is per minute). create/update invalidate it immediately.
+const BRANCH_CACHE_TTL_MS = 15 * 1000;
+let branchCache = { rows: null, expiresAt: 0, promise: null };
+
+function invalidateBranchCache() {
+  branchCache = { rows: null, expiresAt: 0, promise: null };
+}
+
+async function readBranchRows() {
+  if (branchCache.rows && Date.now() < branchCache.expiresAt) return branchCache.rows;
+  if (branchCache.promise) return branchCache.promise;
+  const promise = (async () => {
+    const sheets = await ensureSheet();
+    return readSheet(sheets, SHEET);
+  })();
+  branchCache.promise = promise;
+  try {
+    const rows = await promise;
+    if (branchCache.promise === promise) branchCache = { rows, expiresAt: Date.now() + BRANCH_CACHE_TTL_MS, promise: null };
+    return rows;
+  } catch (error) {
+    if (branchCache.promise === promise) branchCache.promise = null;
+    throw error;
+  }
+}
+
 async function listBranches({ includeInactive = true } = {}) {
-  const sheets = await ensureSheet();
-  const rows = await readSheet(sheets, SHEET);
+  const rows = await readBranchRows();
   const parsed = parseRows(rows);
   const seen = new Set();
   const result = [];
@@ -219,6 +246,7 @@ function withMutationLock(task) {
 }
 async function createBranch(input, actor) {
   return withMutationLock(async () => {
+    invalidateBranchCache();
     const id = clean(input.branchId || input.BRANCH_ID);
     const name = clean(input.name || input.BRANCH_NAME);
     const code = clean(input.code || input.branchCode || input.BRANCH_CODE);
@@ -242,6 +270,7 @@ async function createBranch(input, actor) {
       valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
       requestBody: { values: [rowValues(branch, headers)] }
     });
+    invalidateBranchCache();
     return { branchId: id, branchCode: code, name, status: 'ACTIVE', createdAt: stamp, createdBy: actor?.userId || '' };
   });
 }
@@ -293,6 +322,7 @@ async function collectBranchReferenceUpdates(sheets, oldId, newId) {
 
 async function updateBranch(branchId, input) {
   return withMutationLock(async () => {
+    invalidateBranchCache();
     const branches = await listBranches();
     const branch = branches.find(item => item.BRANCH_ID === branchId);
     if (!branch) return false;
@@ -334,6 +364,7 @@ async function updateBranch(branchId, input) {
       spreadsheetId: getSpreadsheetId(),
       requestBody: { valueInputOption: 'RAW', data: changes }
     });
+    invalidateBranchCache();
     if (requestedId !== branchId) {
       try { await require('../auth/auth.service').remapBranchId(branchId, requestedId); }
       catch (err) { console.warn('BRANCH SESSION REMAP WARNING:', err.message); }
@@ -342,4 +373,4 @@ async function updateBranch(branchId, input) {
     return true;
   });
 }
-module.exports = { ensureSheet, listBranches, createBranch, updateBranch };
+module.exports = { ensureSheet, listBranches, createBranch, updateBranch, invalidateBranchCache };

@@ -13,14 +13,18 @@ router.get("/", requireAuth, requireBranch, controller.getList);
 
 router.get("/stock-movement", requireAuth, requireBranch, controller.getStockMovement);
 
-router.get("/next-refno", controller.getNextRefNo);
+router.get("/next-refno", requireAuth, controller.getNextRefNo);
 
 router.get("/available-lots/:code", requireAuth, requireBranch, controller.getAvailableLots);
 
 router.get("/:refNo", requireAuth, requireBranch, controller.getByRefNo);
 
+// อัปโหลด ZIP 43 แฟ้ม (มีข้อมูลผู้ป่วย) ต้องเข้าสู่ระบบและเลือกสาขาก่อน
+// ตรวจสิทธิ์ก่อน multer เพื่อไม่ให้รับไฟล์จากผู้ที่ไม่ได้ล็อกอิน
 router.post(
   "/upload",
+  requireAuth,
+  requireBranch,
   upload.single("file"),
   controller.uploadDispenseZip
 );

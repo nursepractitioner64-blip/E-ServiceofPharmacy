@@ -8,7 +8,7 @@ function formatDateMDY(value) {
 }
 
 
-import { getDispenseLots, submitDispense } from "./estockscan.api.js";
+import { getDispenseItem, getDispenseLots, submitDispense } from "./estockscan.api.js";
 
 
 
@@ -33,6 +33,7 @@ $("backBtn").onclick = () => { location.hash = "#dashboard"; };
 $("startCamera").onclick = startCamera;
 
 $("captureSticker").onclick = captureSticker;
+$("scanQrSticker").onclick = scanQrSticker;
 
 $("stopCamera").onclick = stopCamera;
 
@@ -77,6 +78,7 @@ $("scanLine").style.display = "block";
 $("startCamera").disabled = true;
 
 $("captureSticker").disabled = false;
+$("scanQrSticker").disabled = false;
 
 $("stopCamera").disabled = false;
 
@@ -94,7 +96,14 @@ Swal.fire({ icon: "error", title: "เปิดกล้องไม่ได้
 
 
 
+function stopQrLoop() {
+  qrBusy = false;
+  if (qrFrame) cancelAnimationFrame(qrFrame);
+  qrFrame = 0;
+}
+
 function stopCamera() {
+stopQrLoop();
 
 if (stream) {
 
@@ -113,11 +122,82 @@ $("scanLine").style.display = "none";
 $("startCamera").disabled = false;
 
 $("captureSticker").disabled = true;
+$("scanQrSticker").disabled = true;
 
 $("stopCamera").disabled = true;
 
 }
 
+
+
+async function scanQrSticker() {
+  if (!stream) {
+    return Swal.fire({ icon: "info", title: "กรุณาเปิดกล้องก่อน" });
+  }
+  if (!("BarcodeDetector" in window)) {
+    return Swal.fire({
+      icon: "warning",
+      title: "อุปกรณ์นี้ไม่รองรับการอ่าน QR โดยตรง",
+      text: "กรุณาใช้ Chrome เวอร์ชันล่าสุด หรือกด “อ่าน Sticker (OCR)” เพื่ออ่านข้อมูลจากข้อความบนสติกเกอร์"
+    });
+  }
+
+  try {
+    qrDetector = new BarcodeDetector({ formats: ["qr_code"] });
+    qrBusy = true;
+    $("ocrStatus").textContent = "กำลังค้นหา QR Code บน Sticker...";
+    const scanFrame = async () => {
+      if (!qrBusy || !stream) return;
+      const video = $("camera");
+      if (video.readyState >= 2) {
+        try {
+          const codes = await qrDetector.detect(video);
+          const value = codes?.find(x => x.rawValue)?.rawValue;
+          if (value) {
+            stopQrLoop();
+            $("ocrStatus").textContent = "อ่าน QR สำเร็จ กำลังค้นหา LOT ใน VACCINE_MOVEMENT...";
+            const data = await getDispenseItem(value);
+            if (data?.sticker_type !== "VACCINE_STOCK" || !data.lot || !data.code) {
+              throw new Error("QR นี้ไม่ใช่สติกเกอร์รับเข้าวัคซีนจาก VACCINE_MOVEMENT");
+            }
+            item = {
+              patient_name: "",
+              hn: "",
+              medicine_name: data.medicine_name || "",
+              dose_count: "",
+              code: data.code,
+              exp: data.exp,
+              qr_raw: value,
+              request_id: ""
+            };
+            selectedLot = {
+              code: data.code,
+              name: data.medicine_name,
+              lot: data.lot,
+              exp: data.exp,
+              unit: data.unit,
+              balance: Number(data.balance || 0)
+            };
+            lots = [selectedLot];
+            stopCamera();
+            render();
+            $("ocrStatus").textContent = `พบ LOT ${data.lot} ใน VACCINE_MOVEMENT — กรุณากรอกชื่อผู้รับบริการและจำนวนโดส`;
+          }
+        } catch (error) {
+          stopQrLoop();
+          console.error("QR STICKER LOOKUP:", error);
+          Swal.fire({ icon: "error", title: "ค้นหา QR ไม่สำเร็จ", text: error.message || "ไม่สามารถอ่าน QR Sticker ได้" });
+          return;
+        }
+      }
+      if (qrBusy) qrFrame = requestAnimationFrame(scanFrame);
+    };
+    qrFrame = requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopQrLoop();
+    Swal.fire({ icon: "error", title: "เปิดระบบอ่าน QR ไม่สำเร็จ", text: error.message || "กรุณาลองใหม่" });
+  }
+}
 
 
 function captureFrame() {
@@ -458,7 +538,7 @@ preview.innerHTML = `
 
 <h2 style="margin:0 0 10px;font-size:20px">ตรวจสอบข้อมูลจาก Sticker</h2>
 
-<p class="status">กรุณาตรวจชื่อผู้รับบริการ ชื่อวัคซีน และจำนวนโดสให้ถูกต้องก่อนจ่าย</p>
+<p class="status">กรุณาตรวจชื่อผู้รับบริการ ชื่อวัคซีน LOT และจำนวนโดสให้ถูกต้องก่อนจ่าย</p>
 
 <div class="field"><label class="label" for="patientName">ชื่อผู้รับบริการ</label><input id="patientName" class="input" value="${esc(item.patient_name)}"></div>
 
@@ -485,6 +565,12 @@ preview.innerHTML = `
 
 
 $("searchLotsBtn").onclick = searchLots;
+if (selectedLot && lots.length) {
+  $("lotSelect").value = String(lots.indexOf(selectedLot) >= 0 ? lots.indexOf(selectedLot) : 0);
+  $("exp").value = formatDateMDY(selectedLot.exp) || "";
+  $("lotInfo").textContent = `พบจาก QR: ${selectedLot.lot} | EXP: ${formatDateMDY(selectedLot.exp) || "ไม่ระบุ"} | คงเหลือ: ${selectedLot.balance}`;
+  $("confirm").disabled = false;
+}
 $("medicineName").addEventListener("input", () => {
   selectedLot = null;
   lots = [];
@@ -548,9 +634,13 @@ if (item) {
   item.dose_count = String($("doseCount")?.value || "").trim();
 }
 if (!item || !selectedLot) {
-
-return Swal.fire({ icon: "warning", title: "กรุณาเลือก Lot", text: "ผู้ตรวจต้องเลือก Lot จาก VACCINE_MOVEMENT ก่อนยืนยันการจ่าย" });
-
+  return Swal.fire({ icon: "warning", title: "กรุณาเลือก Lot", text: "ผู้ตรวจต้องเลือก Lot จาก VACCINE_MOVEMENT ก่อนยืนยันการจ่าย" });
+}
+if (!String(item.patient_name || "").trim()) {
+  return Swal.fire({ icon: "warning", title: "กรุณาระบุชื่อผู้รับบริการ" });
+}
+if (!Number.isFinite(Number(item.dose_count)) || Number(item.dose_count) <= 0) {
+  return Swal.fire({ icon: "warning", title: "กรุณาระบุจำนวนโดสให้ถูกต้อง" });
 }
 
 if (Number(item.dose_count) > Number(selectedLot.balance)) {
@@ -584,7 +674,13 @@ if (!confirmation.isConfirmed) return;
 try {
 
 item.request_id = item.request_id || (crypto.randomUUID ? crypto.randomUUID() : `DO-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-const result = await submitDispense({ ...item, lot: selectedLot.lot, request_id: item.request_id });
+const result = await submitDispense({
+  ...item,
+  code: selectedLot.code || item.code || "",
+  exp: selectedLot.exp || item.exp || "",
+  lot: selectedLot.lot,
+  request_id: item.request_id
+});
 
 await Swal.fire({ icon: "success", title: "บันทึกการจ่ายสำเร็จ", text: `เลขที่ ${result.ref_no}`, confirmButtonText: "สแกนรายการถัดไป" });
 

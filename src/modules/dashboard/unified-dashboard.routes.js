@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { readRows } = require("../../config/google");
+const { requireAuth } = require("../auth/auth.middleware");
 
 const clean = v => String(v ?? "").trim();
 const num = v => {
@@ -14,7 +15,7 @@ function mapRows(rows) {
   ));
 }
 
-router.get("/unified", async (req, res) => {
+router.get("/unified", requireAuth, async (req, res) => {
   try {
     const [emergencyMaster, emergencyMovement, emergencyChecks, drugMaster, stockMovement] =
       await Promise.all([

@@ -2,6 +2,27 @@ const AdmZip = require("adm-zip");
 const repository = require("./dispense.repository");
 const mapper = require("./dispense.mapper");
 const running = require("./dispense.running");
+const { withSequenceLock } = require("../../utils/running/sequence-lock");
+const { getBangkokDateParts } = require("../../utils/running/bangkok-date");
+const { maxAnnualSequence, formatAnnualNumber } = require("../../utils/running/annual-number-format");
+
+// จำกัดขนาดไฟล์หลังแตก ZIP ป้องกัน zip bomb (ไฟล์ 43 แฟ้มปกติไม่ถึงระดับนี้)
+const MAX_UNZIPPED_BYTES = 200 * 1024 * 1024;
+
+function digitsOnly(value) {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+// TARGET ที่บันทึกไว้มีรูปแบบ "คำนำหน้า ชื่อ สกุล วันเกิด CID" จึงใช้ token สุดท้ายเป็น CID
+function cidFromTarget(target) {
+  const parts = String(target ?? "").trim().split(/\s+/);
+  const last = parts[parts.length - 1] || "";
+  return /^\d{13}$/.test(last) ? last : String(target ?? "").trim();
+}
+
+function duplicateKey(date, code, cid) {
+  return [digitsOnly(date) || String(date ?? "").trim(), String(code ?? "").trim().toUpperCase(), String(cid ?? "").trim()].join("|");
+}
 
 const { mapToSchema } = require("../../config/mapping.engine");
 
@@ -47,25 +68,54 @@ function buildLocationKey(addr) {
 // MAIN UPLOAD
 // =========================
 
-async function uploadDrugOpd(buffer) {
+async function uploadDrugOpd(buffer, context = {}) {
+  // ทำงานภายใต้ lock เดียวกับการออกเลข RCOUT เพื่อไม่ให้เลขซ้ำเมื่ออัปโหลดพร้อมกัน
+  return withSequenceLock("STOCK_MOVEMENT:RCOUT", () => uploadDrugOpdLocked(buffer, context));
+}
+
+async function uploadDrugOpdLocked(buffer, context = {}) {
 
   console.log("ZIP SIZE:", buffer.length);
 
-  const [drugMaster, locationMaster, existingMovements] =
+  const [drugMaster, locationMaster, existingMovements, existingLogs, inventoryMovements] =
     await Promise.all([
       repository.getDrugMaster(),
       repository.getLocationMaster(),
-      repository.getStockMovements()
+      repository.getStockMovements(),
+      repository.getDispenseLogs().catch(() => []),
+      repository.getInventoryMovements().catch(() => [])
     ]);
 
+  // กันนำเข้าซ้ำ: เทียบ DATE + CODE + CID (เดิมเทียบกับ TARGET ทั้งข้อความ จึงไม่เคยตรงกัน)
   const existingSet = new Set(
     (existingMovements || []).map(r =>
-      [r.date, r.code, r.target].join("|")
+      duplicateKey(r.date, r.code, cidFromTarget(r.target))
     )
   );
 
+  // ออกเลขครั้งเดียวจากข้อมูลปัจจุบัน แล้วเพิ่มทีละ 1 ภายใน batch
+  // (เดิมเรียก getRefNo/getMovementId ต่อแถว แต่ยังไม่ได้เขียนชีต ทำให้ได้เลขเดียวกันทั้ง batch)
+  const now = new Date();
+  const { yyyy: year } = getBangkokDateParts(now);
+  let refSequence = Math.max(
+    maxAnnualSequence((existingMovements || []).map(r => r.refNo), "RCOUT", year),
+    maxAnnualSequence((existingLogs || []).map(r => r.refNo), "RCOUT", year),
+    maxAnnualSequence((inventoryMovements || []).map(r => r.REF_NO), "RCOUT", year)
+  );
+  let movementSequence = maxAnnualSequence((existingMovements || []).map(r => r.movementId), "MOVID", year);
+  const nextRefNo = () => formatAnnualNumber("RCOUT", ++refSequence, now);
+  const nextMovementId = () => formatAnnualNumber("MOVID", ++movementSequence, now);
+  const branchId = String(context.branchId || "").trim();
+
   const zip = new AdmZip(buffer);
   const entries = zip.getEntries();
+
+  const unzippedBytes = entries.reduce((total, entry) => total + Number(entry.header?.size || 0), 0);
+  if (unzippedBytes > MAX_UNZIPPED_BYTES) {
+    const err = new Error("ไฟล์ ZIP มีขนาดหลังแตกไฟล์ใหญ่เกินกำหนด");
+    err.status = 413;
+    throw err;
+  }
 
   let drugOpdRows = [];
   let persons = [];
@@ -162,14 +212,14 @@ async function uploadDrugOpd(buffer) {
 
       const opd = mapToSchema(r, "STOCK");
 
-      const key = [opd.DATE, drug.CODE, r.CID].join("|");
+      const key = duplicateKey(opd.DATE, drug.CODE, r.CID);
 
       // กัน import ซ้ำ MOV
       if (existingSet.has(key)) continue;
       existingSet.add(key);
 
-      const REF_NO = await running.getRefNo();
-      const MOVEMENT_ID = await running.getMovementId();
+      const REF_NO = nextRefNo();
+      const MOVEMENT_ID = nextMovementId();
 
       const cid = String(r.CID || "").trim();
       const person = personMap.get(cid);
@@ -225,7 +275,7 @@ async function uploadDrugOpd(buffer) {
         TARGET,
         "SYSTEM",
         TIME,
-        "",
+        branchId,
         LOCATION
       ]);
 
@@ -234,7 +284,14 @@ async function uploadDrugOpd(buffer) {
   }
 
   if (!dispenseLogs.length) {
-    throw new Error("ไม่พบข้อมูล DRUG_OPD");
+    // ไม่มีรายการใหม่ (อาจนำเข้าไปแล้วทั้งหมด หรือไม่พบไฟล์ DRUG_OPD)
+    const err = new Error(
+      drugOpdRows.length
+        ? "ไม่มีรายการใหม่ให้นำเข้า (ข้อมูลใน ZIP นี้ถูกนำเข้าแล้ว หรือไม่ตรงกับ DRUG_MASTER)"
+        : "ไม่พบข้อมูล DRUG_OPD ในไฟล์ ZIP"
+    );
+    err.status = 400;
+    throw err;
   }
 
   await repository.insertDispenseLog(dispenseLogs);

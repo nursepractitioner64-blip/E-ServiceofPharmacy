@@ -1,7 +1,11 @@
 const {
   getSheets,
-  readRows
+  readRows,
+  sanitizeCellValue
 } = require("../../config/google");
+
+// ป้องกัน Formula Injection เมื่อเขียนด้วย USER_ENTERED
+const sanitizeRow = row => (row || []).map(sanitizeCellValue);
 
 const SHEET_ID = process.env.GOOGLE_SHEET_ID;
 
@@ -49,7 +53,7 @@ async function insertDispenseLog(rows) {
     range: "DISPENSE_LOG!A:L",
     valueInputOption: "USER_ENTERED",
     requestBody: {
-      values: rows
+      values: rows.map(sanitizeRow)
     }
   });
 
@@ -69,7 +73,7 @@ async function insertStockMovement(rows) {
     range: "STOCK_MOVEMENT!A:O",
     valueInputOption: "USER_ENTERED",
     requestBody: {
-      values: rows
+      values: rows.map(sanitizeRow)
     }
   });
 
@@ -604,7 +608,7 @@ async function createInventoryDispense(data = {}, context = {}) {
       range: `${INVENTORY_SHEET}!A:R`,
       valueInputOption: "USER_ENTERED",
       insertDataOption: "INSERT_ROWS",
-      requestBody: { values: [row] }
+      requestBody: { values: [sanitizeRow(row)] }
     });
 
     return { movementId, refNo, data: row, remaining: balance - qty };
@@ -811,7 +815,7 @@ async function updateInventoryDispense(refNo, data = {}, context = {}) {
   ];
   await sheets.spreadsheets.values.update({
     spreadsheetId: SHEET_ID, range: `${INVENTORY_SHEET}!A${index + 1}:R${index + 1}`,
-    valueInputOption: "USER_ENTERED", requestBody: { values: [updated] }
+    valueInputOption: "USER_ENTERED", requestBody: { values: [sanitizeRow(updated)] }
   });
   return { refNo, data: updated };
 }

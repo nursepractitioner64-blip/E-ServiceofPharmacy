@@ -9,7 +9,8 @@ async function getMovementId() {
     const { yyyy: year } = getBangkokDateParts(now);
     const rows = await repository.getInventoryMovements();
     const values = (rows || []).map(row => row.MOVEMENT_ID || row.movementId);
-    const next = maxAnnualSequence(values, "MOV", year) + 1;
+    // ต้องใช้ prefix เดียวกับที่บันทึก (MOVID) มิฉะนั้นเลขจะไม่ขยับและได้ -00001 ซ้ำทุกครั้ง
+    const next = maxAnnualSequence(values, "MOVID", year) + 1;
     return formatAnnualNumber("MOVID", next, now);
   });
 }

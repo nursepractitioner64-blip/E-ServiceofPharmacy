@@ -1,5 +1,8 @@
 const express=require("express");
 const router=express.Router();
+const {requireAuth}=require("../auth/auth.middleware");
+// ข้อมูล Controlled Drug ต้องเข้าสู่ระบบก่อนทุกคำขอ
+router.use(requireAuth);
 const {readRows}=require("../../config/google");
 
 const clean=v=>String(v??"").trim();

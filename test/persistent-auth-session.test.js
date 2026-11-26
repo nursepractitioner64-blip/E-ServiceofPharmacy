@@ -22,6 +22,7 @@ test('login and LINE callback pass the request into persistent session creation'
 
 test('branch selection persists the selected branch before responding', () => {
   const routes = read('src/modules/branches/branches.routes.js');
-  assert.match(routes, /await\s+auth\.setSessionBranch\(req,\s*['"]ALL['"]\)/);
+  // "ALL" is rejected (see ADMIN_BRANCH_VISIBILITY_FIX.md); only real branches are persisted.
+  assert.doesNotMatch(routes, /setSessionBranch\(req,\s*['"]ALL['"]\)/);
   assert.match(routes, /await\s+auth\.setSessionBranch\(req,\s*branchId\)/);
 });

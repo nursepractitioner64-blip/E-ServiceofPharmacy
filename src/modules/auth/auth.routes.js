@@ -64,10 +64,11 @@ router.get('/line/callback', async (req, res) => {
       console.error('LINE OAUTH TOKEN EXCHANGE FAILED:', JSON.stringify({ status: tokenResponse.status, error: tokenData.error || '' }));
       return fail('ยืนยันตัวตนกับ LINE ไม่สำเร็จ กรุณาตรวจสอบ Channel ID, Channel Secret และ Callback URL', pending.intent);
     }
+    // Validate the LINE ID token and the OAuth nonce for every intent (login, link,
+    // register) so an ID token issued for another request cannot be replayed here.
+    await auth.verifyLineIdToken(tokenData.id_token, pending.nonce);
     if (pending.intent === 'register') {
-      // Validate the LINE ID token and OAuth nonce server-side before issuing
-      // an opaque one-time token to the registration form.
-      await auth.verifyLineIdToken(tokenData.id_token, pending.nonce);
+      // Issue an opaque one-time token to the registration form.
       const registrationToken = crypto.randomBytes(32).toString('hex');
       const now = Date.now();
       for (const [key, value] of lineRegistrationTokens.entries()) if (now > value.expiresAt) lineRegistrationTokens.delete(key);

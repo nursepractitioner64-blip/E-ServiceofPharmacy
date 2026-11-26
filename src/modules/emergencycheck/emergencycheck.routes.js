@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { getSheets, getSpreadsheetId } = require("../../config/google");
+const { getSheets, getSpreadsheetId, sanitizeCellValue } = require("../../config/google");
 const { buildSystemDashboard } = require("../dashboard/summarydrug/dashboard.builder");
 const { requireAuth, requireBranch } = require("../auth/auth.middleware");
 const { getBranchInventoryList } = require("../branchinventorylist/branchinventorylist.service");
@@ -69,7 +69,7 @@ router.get("/checks", requireBranch, async (req,res)=>{
 
 router.post("/check", requireBranch, async (req,res)=>{
   try {
-    const code=clean(req.body?.code); const user=clean(req.authUser?.fullName || req.authUser?.username); const remark=clean(req.body?.remark);
+    const code=clean(req.body?.code); const user=clean(req.authUser?.fullName || req.authUser?.username); const remark=sanitizeCellValue(clean(req.body?.remark));
     if(!code) return res.status(400).json({success:false,message:"กรุณาระบุ CODE"});
     const d=await getData(req.authBranchId); const x=buildSystemDashboard(d); const item=x.balances.find(v=>v.code===code);
     if(!item) return res.status(404).json({success:false,message:`ไม่พบ CODE: ${code}`});

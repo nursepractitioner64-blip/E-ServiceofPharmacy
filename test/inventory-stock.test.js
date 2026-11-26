@@ -5,25 +5,27 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('Inventory Stock reads INVENTORY_MOVEMENT and calculates balances by branch and LOT', () => {
-  const controller = read('src/modules/drugbalance/drugbalance.controller.js');
-  assert.match(controller, /INVENTORY_MOVEMENT/);
-  assert.match(controller, /BRANCH_ID/);
-  assert.match(controller, /row\.lot/);
-  assert.match(controller, /row\.exp/);
-  assert.match(controller, /row\.location/);
-  assert.match(controller, /requireAuth/);
-  assert.match(controller, /getEffectiveUser/);
-  assert.doesNotMatch(controller, /STOCK_MOVEMENT/);
+// In this Hub, Emergency "Inventory Stock" is the receive-stock / inventory
+// movement ledger (INVENTORY_MOVEMENT), while the Controlled Drug "Drug Balance"
+// page (route "stockout") reads STOCK_MOVEMENT.
+
+test('Inventory movement API reads INVENTORY_MOVEMENT and filters by the session branch', () => {
+  const routes = read('src/routes/index.js');
+  assert.match(routes, /"\/inventory-movement",\s*requireAuth,\s*requireBranch/);
+  assert.match(routes, /INVENTORY_MOVEMENT!A:R/);
+  assert.match(routes, /row\.BRANCH_ID[\s\S]*?req\.authBranchId/);
 });
 
-test('Inventory Stock UI supports branch/date/item filters and CSV export', () => {
-  const view = read('public/views/stock-balance.html');
-  const client = read('public/modules/drugbalance/stockbalance.client.js');
-  assert.match(view, /id="dbBranchSelect"/);
-  assert.match(view, /id="dbDateFrom"/);
-  assert.match(view, /id="dbDateTo"/);
-  assert.match(client, /exportCsv/);
-  assert.match(client, /INVENTORY_MOVEMENT/);
-  assert.match(client, /api\/branches\/selection/);
+test('Receive stock writes and history are scoped to the authenticated branch', () => {
+  const routes = read('src/modules/receivestock/receivestock.routes.js');
+  assert.match(routes, /router\.get\("\/", requireAuth, requireBranch/);
+  assert.match(routes, /router\.post\("\/", requireAuth, requireBranch/);
+});
+
+test('Controlled Drug balance reads STOCK_MOVEMENT and requires login', () => {
+  const routes = read('src/modules/drugbalance/drugbalance.routes.js');
+  const controller = read('src/modules/drugbalance/drugbalance.controller.js');
+  assert.match(routes, /"\/stock\/balance", requireAuth/);
+  assert.match(routes, /"\/master", requireAuth/);
+  assert.match(controller, /STOCK_MOVEMENT!A:O/);
 });

@@ -37,6 +37,18 @@ function normalizeDispense(r) {
 // EDIT MODE
 // =====================
 let isEditMode = false;
+
+// Escape ข้อมูลจาก Google Sheets ก่อนแสดงผล ป้องกัน XSS
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+// ส่งค่าเป็น argument ของ onclick อย่างปลอดภัย (JSON string แล้ว escape สำหรับ attribute)
+function jsArg(value) {
+  return esc(JSON.stringify(String(value ?? "")));
+}
 let currentRefNo = null;
 // =====================
 // INIT
@@ -286,13 +298,13 @@ const rows = json.data
       const tr = document.createElement("tr");
 
       tr.innerHTML = `
-        <td>${r.date || ""}</td>
-        <td>${r.code || ""}</td>
-        <td>${r.name || ""}</td>
-        <td>${r.qty || ""}</td>
-        <td>${r.unit || ""}</td>
-        <td>${r.lot || ""}</td>
-        <td>${r.exp || ""}</td>
+        <td>${esc(r.date)}</td>
+        <td>${esc(r.code)}</td>
+        <td>${esc(r.name)}</td>
+        <td>${esc(r.qty)}</td>
+        <td>${esc(r.unit)}</td>
+        <td>${esc(r.lot)}</td>
+        <td>${esc(r.exp)}</td>
 
         <td>
           <div class="dsc-action-group">
@@ -300,21 +312,21 @@ const rows = json.data
             <button
               class="dsc-btn-action dsc-btn-view"
               title="รายละเอียด"
-              onclick="openDispenseById('${r.refNo}')">
+              onclick="openDispenseById(${jsArg(r.refNo)})">
               👁️
             </button>
 
             <button
               class="dsc-btn-action dsc-btn-edit"
               title="แก้ไข"
-              onclick="editDispense('${r.refNo}')">
+              onclick="editDispense(${jsArg(r.refNo)})">
               ✏️
             </button>
 
             <button
               class="dsc-btn-action dsc-btn-delete"
               title="ลบ"
-              onclick="deleteDispense('${r.refNo}')">
+              onclick="deleteDispense(${jsArg(r.refNo)})">
               🗑️
             </button>
 
@@ -345,7 +357,7 @@ const rows = json.data
 // =====================
 async function openDispenseById(refNo) {
 
-  const res = await fetch(`/api/dispense/${refNo}`);
+  const res = await fetch(`/api/dispense/${encodeURIComponent(refNo)}`);
   const json = await res.json();
 
   if (!json.ok) {
@@ -389,7 +401,7 @@ const waitEl = (id) =>
   
 async function editDispense(refNo) {
 
-  const res = await fetch(`/api/dispense/${refNo}`);
+  const res = await fetch(`/api/dispense/${encodeURIComponent(refNo)}`);
   const json = await res.json();
   const wait = (id) =>
   new Promise(resolve => {
@@ -615,7 +627,7 @@ async function submitDispenseForm(e) {
 
     const url =
       isEditMode
-        ? `/api/dispense/${currentRefNo}`
+        ? `/api/dispense/${encodeURIComponent(currentRefNo)}`
         : "/api/dispense";
 
     const method =

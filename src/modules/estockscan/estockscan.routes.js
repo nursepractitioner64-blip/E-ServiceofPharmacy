@@ -504,15 +504,96 @@ router.post("/complete", requireAuth, requireBranch, async (req, res) => {
   });
 });
 
+async function resolveVaccineSticker(rawValue, branchId) {
+  let raw = clean(rawValue);
+  if (!raw) return null;
+
+  // รองรับกรณี QR เก็บเป็น URL ของ QR generator โดยดึงค่า data กลับมา
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const url = new URL(raw);
+      raw = clean(url.searchParams.get("data") || url.searchParams.get("id") || raw);
+      try { raw = decodeURIComponent(raw); } catch (_) {}
+    }
+  } catch (_) {}
+
+  const { rows } = await getBranchVaccineMovements(branchId);
+  let source = null;
+
+  // รูปแบบ QR หลักของ VACCINE_MOVEMENT คือ MOVEMENT_ID
+  source = rows.find(row =>
+    row.type === "IN" && row.movementId.toUpperCase() === raw.toUpperCase()
+  ) || null;
+
+  // รองรับ QR รุ่นเก่าที่เก็บ CODE|LOT|EXP
+  if (!source && raw.includes("|")) {
+    const parts = raw.split("|").map(clean);
+    if (parts.length >= 3) {
+      const [code, lot, ...expParts] = parts;
+      const exp = normalizeDateKey(expParts.join("|"));
+      source = rows.find(row =>
+        row.type === "IN" &&
+        row.code.toUpperCase() === code.toUpperCase() &&
+        row.lot === lot &&
+        normalizeDateKey(row.exp) === exp
+      ) || null;
+    }
+  }
+
+  if (!source) return null;
+
+  const expKey = normalizeDateKey(source.exp);
+  const balance = rows.reduce((total, row) => {
+    if (
+      row.code.toUpperCase() !== source.code.toUpperCase() ||
+      row.lot !== source.lot ||
+      normalizeDateKey(row.exp) !== expKey ||
+      !["IN", "OUT"].includes(row.type)
+    ) return total;
+    return total + (row.type === "IN" ? Math.abs(row.qty) : -Math.abs(row.qty));
+  }, 0);
+
+  return {
+    sticker_type: "VACCINE_STOCK",
+    movement_id: source.movementId,
+    code: source.code,
+    medicine_name: source.name,
+    patient_name: "",
+    hn: "",
+    dose_count: "",
+    lot: source.lot,
+    exp: source.exp,
+    unit: source.unit,
+    balance: Math.max(0, balance),
+    qr_raw: clean(rawValue)
+  };
+}
+
 router.get("/dispense/lookup/:id", requireAuth, requireBranch, async (req, res) => {
   try {
     const raw = clean(req.params.id);
+    const stockSticker = await resolveVaccineSticker(raw, req.authBranchId);
+    if (stockSticker) {
+      if (stockSticker.balance <= 0) {
+        return res.status(409).json({
+          success: false, code: "LOT_EMPTY",
+          message: `พบ Sticker ${stockSticker.movement_id} แต่ LOT ${stockSticker.lot} ไม่มียาคงเหลือ`
+        });
+      }
+      return res.json({ success: true, data: stockSticker });
+    }
+
+    // คงการรองรับ QR/ข้อความ Sticker ผู้รับบริการรูปแบบเดิม
     const data = parseStickerPayload(raw);
     const error = validateSticker(data);
-    if (error) return res.status(422).json({ success: false, code: "INVALID_STICKER", message: error });
+    if (error) return res.status(422).json({
+      success: false, code: "STICKER_NOT_FOUND",
+      message: "ไม่พบรหัส Sticker ใน VACCINE_MOVEMENT และรูปแบบข้อมูลผู้รับบริการไม่ถูกต้อง"
+    });
     return res.json({ success: true, data: { ...data, qr_raw: raw } });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || "อ่าน Sticker ไม่สำเร็จ" });
+    console.error("ESTOCKSCAN VACCINE STICKER LOOKUP:", err);
+    return res.status(err.status || 500).json({ success: false, message: err.message || "อ่าน Sticker ไม่สำเร็จ" });
   }
 });
 
@@ -571,9 +652,34 @@ router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
         });
       }
 
-      const lots = await availableLots(data.medicine_name, req.authBranchId);
-      const selected = lots.find(item => clean(item.lot) === data.lot);
-      if (!selected) {
+      let selected = null;
+      const requestedCode = clean(req.body?.code).toUpperCase();
+      const requestedExp = normalizeDateKey(req.body?.exp);
+      if (requestedCode && requestedExp) {
+        const exactRows = branchMovements.filter(row =>
+          row.code.toUpperCase() === requestedCode &&
+          row.lot === data.lot &&
+          normalizeDateKey(row.exp) === requestedExp &&
+          ["IN", "OUT"].includes(row.type)
+        );
+        if (exactRows.length) {
+          const firstIn = exactRows.find(row => row.type === "IN");
+          const balance = exactRows.reduce((total, row) =>
+            total + (row.type === "IN" ? Math.abs(row.qty) : -Math.abs(row.qty)), 0);
+          if (firstIn) selected = {
+            code: requestedCode,
+            name: firstIn.name || data.medicine_name,
+            lot: data.lot,
+            exp: firstIn.exp || requestedExp,
+            unit: firstIn.unit || "dose",
+            balance
+          };
+        }
+      } else {
+        const lots = await availableLots(data.medicine_name, req.authBranchId);
+        selected = lots.find(item => clean(item.lot) === data.lot) || null;
+      }
+      if (!selected || selected.balance <= 0) {
         return res.status(409).json({
           success: false, code: "LOT_NOT_AVAILABLE",
           message: "ไม่พบ Lot ที่มี Stock สำหรับรายการนี้ กรุณาตรวจชื่อวัคซีนใน VACCINE_MOVEMENT"

@@ -1,6 +1,8 @@
 const { getSheets, getSpreadsheetId } =
   require("../../config/google");
 
+// Sticker สำหรับวัคซีนต้องอ่านจาก ledger เดียวกับ DISPENSE
+// เพื่อให้ QR (MOVEMENT_ID), LOT และ EXP อ้างอิง VACCINE_MOVEMENT ได้ตรงกัน
 exports.getMovement = async () => {
 
   const sheets = await getSheets();
@@ -8,7 +10,7 @@ exports.getMovement = async () => {
   const response =
     await sheets.spreadsheets.values.get({
       spreadsheetId: getSpreadsheetId(),
-      range: "INVENTORY_MOVEMENT!A1:R"
+      range: "VACCINE_MOVEMENT!A1:P"
     });
 
   const rows =

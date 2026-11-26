@@ -1,5 +1,12 @@
 const API_URL = "/api/stock/balance";
 
+// Escape ข้อมูลจาก Google Sheets ก่อนแสดงผล ป้องกัน XSS
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
 export async function init() {
 
   console.log("📊 STOCK BALANCE INIT");
@@ -26,13 +33,16 @@ async function loadStockBalance(drugCode = "") {
   let url = API_URL;
 
   if (drugCode) {
-    url = `${API_URL}?code=${drugCode}`;
+    url = `${API_URL}?code=${encodeURIComponent(drugCode)}`;
   }
 
   console.log("CALL:", url);
 
   const res = await fetch(url);
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error(json.message || `HTTP ${res.status}`);
+  }
 
   console.log("RESULT:", json);
 
@@ -61,8 +71,8 @@ async function loadDrugDropdown() {
       select.insertAdjacentHTML(
         "beforeend",
         `
-        <option value="${drug.code}">
-          ${drug.code} - ${drug.name}
+        <option value="${esc(drug.code)}">
+          ${esc(drug.code)} - ${esc(drug.name)}
         </option>
         `
       );
@@ -93,7 +103,12 @@ async function loadDrugDropdown() {
       }
 
       // ❗ เลือกยา = filter
-      await loadStockBalance(code);
+      try {
+        await loadStockBalance(code);
+      } catch (err) {
+        console.error(err);
+        alert(`โหลดข้อมูลคงเหลือไม่สำเร็จ: ${err.message}`);
+      }
 
     };
 
@@ -114,22 +129,22 @@ function renderSummary(summary = {}) {
   document.querySelector(".db-summary").innerHTML = `
     <div class="db-card">
       <span>รับเข้า</span>
-      <strong>${summary.in || 0}</strong>
+      <strong>${esc(summary.in || 0)}</strong>
     </div>
 
     <div class="db-card">
       <span>จ่ายออก</span>
-      <strong>${summary.out || 0}</strong>
+      <strong>${esc(summary.out || 0)}</strong>
     </div>
 
     <div class="db-card green">
       <span>คงเหลือ</span>
-      <strong>${summary.balance || 0}</strong>
+      <strong>${esc(summary.balance || 0)}</strong>
     </div>
 
     <div class="db-card blue">
       <span>รายการ</span>
-      <strong>${summary.count || 0}</strong>
+      <strong>${esc(summary.count || 0)}</strong>
     </div>
   `;
 }
@@ -192,7 +207,7 @@ function renderTable(rows = []) {
     return `
       <tr>
 
-        <td>${r.date || "-"}</td>
+        <td>${esc(r.date || "-")}</td>
 
         <td>
           <span class="badge ${isIn ? "in" : "out"}">
@@ -203,24 +218,24 @@ function renderTable(rows = []) {
         <td style="white-space: normal; line-height: 1.4;">
           ${
             isIn
-              ? `<div><b>Target :</b> ${r.target || "-"}</div>`
+              ? `<div><b>Target :</b> ${esc(r.target || "-")}</div>`
               : `
-                <div><b>Name :</b> ${t.name || "-"}</div>
-                <div><b>Birth :</b> ${t.birth || "-"}</div>
-                <div><b>CID :</b> ${t.cid || "-"}</div>
+                <div><b>Name :</b> ${esc(t.name || "-")}</div>
+                <div><b>Birth :</b> ${esc(t.birth || "-")}</div>
+                <div><b>CID :</b> ${esc(t.cid || "-")}</div>
               `
           }
         </td>
 
         <td>
-          <div>${r.name || "-"}</div>
-          <div><b>LOT :</b> ${r.lot || "-"}</div>
-          <div><b>EXP :</b> ${r.exp || "-"}</div>
+          <div>${esc(r.name || "-")}</div>
+          <div><b>LOT :</b> ${esc(r.lot || "-")}</div>
+          <div><b>EXP :</b> ${esc(r.exp || "-")}</div>
         </td>
 
-        <td>${r.in || "-"}</td>
-        <td>${r.out || "-"}</td>
-        <td>${r.balance || 0}</td>
+        <td>${esc(r.in || "-")}</td>
+        <td>${esc(r.out || "-")}</td>
+        <td>${esc(r.balance || 0)}</td>
 
         <td>
           ${
@@ -230,25 +245,25 @@ function renderTable(rows = []) {
               if (raw === "-") return "-";
 
               if (r.type === "IN") {
-                return `<b>ผู้รับเข้า</b> : ${raw}`;
+                return `<b>ผู้รับเข้า</b> : ${esc(raw)}`;
               }
 
               const [doctor, staff] = raw.split("/").map(s => s.trim());
 
               return `
-                <b>แพทย์ผู้สั่ง</b> : ${doctor || "-"}<br>
-                <b>ผู้รับคำสั่ง</b> : ${staff || "-"}
+                <b>แพทย์ผู้สั่ง</b> : ${esc(doctor || "-")}<br>
+                <b>ผู้รับคำสั่ง</b> : ${esc(staff || "-")}
               `;
             })()
           }
         </td>
 
         <td class="db-action">
-          <button class="db-icon-btn edit-btn" data-id="${r.movementId}">
+          <button class="db-icon-btn edit-btn" data-id="${esc(r.movementId)}">
             <i class="fa-solid fa-pen-to-square"></i>
           </button>
 
-          <button class="db-icon-btn delete-btn" data-id="${r.movementId}">
+          <button class="db-icon-btn delete-btn" data-id="${esc(r.movementId)}">
             <i class="fa-solid fa-trash"></i>
           </button>
         </td>

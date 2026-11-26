@@ -98,7 +98,26 @@ async function getSummary() {
 }
 
 
-async function getSystemDashboard() {
+// Emergency inventory is branch-specific: when a branch is selected, only that
+// branch's enabled items (with its own REQUIRED) and its own movements are counted.
+async function scopeEmergencyToBranch(masterRows, movementRows, branchId) {
+  const id = String(branchId || '').trim();
+  if (!id || id === 'ALL') return { master: masterRows, movements: movementRows };
+  const { getBranchInventoryList } = require('../../branchinventorylist/branchinventorylist.service');
+  const items = await getBranchInventoryList(id);
+  const enabled = new Map((items || []).filter(item => item.enabled).map(item => [String(item.code).toUpperCase(), item]));
+  const master = masterRows
+    .filter(row => enabled.has(String(row[0] || '').trim().toUpperCase()))
+    .map(row => {
+      const copy = [...row];
+      copy[3] = enabled.get(String(row[0] || '').trim().toUpperCase()).required;
+      return copy;
+    });
+  const movements = movementRows.filter(row => String(row[13] || '').trim() === id);
+  return { master, movements };
+}
+
+async function getSystemDashboard({ branchId = '' } = {}) {
   const [emergencyMaster, emergencyMovements, controlledMaster, controlledReceive, controlledMovements] = await Promise.all([
     readSheet('INVENTORY_MASTER', 'A:D').catch(() => []),
     readSheet('INVENTORY_MOVEMENT', 'A:R').catch(() => []),
@@ -111,8 +130,11 @@ async function getSystemDashboard() {
     ? controlledMaster.slice(1)
     : controlledReceive.slice(1);
 
+  const emergency = await scopeEmergencyToBranch(emergencyMaster.slice(1), emergencyMovements.slice(1), branchId);
+
   return {
-    emergency: buildSystemDashboard({ master: emergencyMaster.slice(1), movements: emergencyMovements.slice(1) }),
+    branchId: String(branchId || ''),
+    emergency: buildSystemDashboard({ master: emergency.master, movements: emergency.movements }),
     controlled: buildSystemDashboard({ master: controlledMasterRows, movements: controlledMovements.slice(1) }),
     generatedAt: new Date().toISOString()
   };

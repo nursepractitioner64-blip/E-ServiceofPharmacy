@@ -313,6 +313,20 @@ let currentModule = null;
 let currentRoute = null;
 
 /* =========================================================
+   NAVIGATION GUARDS
+   - navigationToken: ถ้าผู้ใช้กดเมนูใหม่ระหว่างที่หน้าเดิมยังโหลดไม่เสร็จ
+     ให้ยกเลิกการโหลดเดิม ไม่ให้ init() ของ module เก่าทำงานบน View ใหม่
+   - navigationBound: ผูก click handler กลางเพียงครั้งเดียว
+========================================================= */
+
+let navigationToken = 0;
+let navigationBound = false;
+
+function isStaleNavigation(token) {
+  return token !== navigationToken;
+}
+
+/* =========================================================
    CURRENT ROUTE STYLE
 ========================================================= */
 
@@ -842,6 +856,12 @@ function updateInternalMenu(route) {
 
 function bindNavigation() {
 
+  if (navigationBound) {
+    return;
+  }
+
+  navigationBound = true;
+
   document.addEventListener(
     "click",
     async event => {
@@ -963,11 +983,19 @@ async function navigate(route) {
   );
 
 
+  const token =
+    ++navigationToken;
+
+
   /* =====================================================
      1. DESTROY MODULE เดิม
   ===================================================== */
 
   await destroyCurrentModule();
+
+  if (isStaleNavigation(token)) {
+    return;
+  }
 
 
   /* =====================================================
@@ -986,6 +1014,10 @@ try {
   );
 
 } catch (err) {
+
+    if (isStaleNavigation(token)) {
+      return;
+    }
 
     console.error(
       "❌ VIEW LOAD ERROR:",
@@ -1030,6 +1062,10 @@ try {
 
   }
 
+  if (isStaleNavigation(token)) {
+    return;
+  }
+
 
   /* =====================================================
      3. UPDATE ACTIVE MENU
@@ -1061,6 +1097,10 @@ try {
           config.script
         );
 
+      if (isStaleNavigation(token)) {
+        return;
+      }
+
 
       currentModule =
         module;
@@ -1076,6 +1116,10 @@ try {
 
 
     } catch (err) {
+
+      if (isStaleNavigation(token)) {
+        return;
+      }
 
       console.error(
         "❌ MODULE ERROR:",
@@ -1256,11 +1300,19 @@ async function navigateWithoutHistory(
   }
 
 
+  const token =
+    ++navigationToken;
+
+
   /* =====================================================
      1. DESTROY MODULE เดิม
   ===================================================== */
 
   await destroyCurrentModule();
+
+  if (isStaleNavigation(token)) {
+    return;
+  }
 
 
   /* =====================================================
@@ -1287,6 +1339,10 @@ async function navigateWithoutHistory(
 
     return;
 
+  }
+
+  if (isStaleNavigation(token)) {
+    return;
   }
 
 
@@ -1319,6 +1375,10 @@ async function navigateWithoutHistory(
         await loadModule(
           config.script
         );
+
+      if (isStaleNavigation(token)) {
+        return;
+      }
 
 
       currentModule =

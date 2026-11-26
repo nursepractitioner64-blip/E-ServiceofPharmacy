@@ -93,12 +93,42 @@ async function ensureUsersSheet() {
   return usersSheetPromise;
 }
 
+// Short-lived cache of the USERS sheet. Many requests (branch checks, permission
+// refresh, login) read USERS; without a cache each page load costs several Google
+// Sheets reads and quickly hits the per-minute API quota. Every write in this
+// module invalidates the cache, so changes made through the app apply immediately.
+const USERS_CACHE_TTL_MS = 15 * 1000;
+let usersCache = { values: null, expiresAt: 0, promise: null };
+
+function invalidateUsersCache() {
+  usersCache = { values: null, expiresAt: 0, promise: null };
+}
+
+async function readUsersValues() {
+  const now = Date.now();
+  if (usersCache.values && now < usersCache.expiresAt) return usersCache.values;
+  if (usersCache.promise) return usersCache.promise;
+  const promise = (async () => {
+    const sheets = await ensureUsersSheet();
+    const result = await sheets.spreadsheets.values.get({
+      spreadsheetId: getSpreadsheetId(), range: `${USERS_SHEET}!A:Z`
+    });
+    return result.data.values || [];
+  })();
+  usersCache.promise = promise;
+  try {
+    const values = await promise;
+    if (usersCache.promise === promise) usersCache = { values, expiresAt: Date.now() + USERS_CACHE_TTL_MS, promise: null };
+    return values;
+  } catch (err) {
+    if (usersCache.promise === promise) usersCache.promise = null;
+    throw err;
+  }
+}
+
 async function readUsers() {
-  const sheets = await ensureUsersSheet();
-  const result = await sheets.spreadsheets.values.get({
-    spreadsheetId: getSpreadsheetId(), range: `${USERS_SHEET}!A:Z`
-  });
-  const users = rowsToUsers(result.data.values || []);
+  // Clone rows so callers can mutate user objects without corrupting the cache.
+  const users = rowsToUsers((await readUsersValues()).map(row => [...row]));
   return users.map(user => {
     // Normalize the established staff table into the fields expected by auth/admin APIs.
     user.FULL_NAME = user.FULL_NAME_TH || user.FULL_NAME || user.FULL_NAME_EN || user.USERNAME;
@@ -135,20 +165,24 @@ function valuesForUser(user) {
 }
 
 async function appendUser(user) {
+  invalidateUsersCache();
   const sheets = await ensureUsersSheet();
   await sheets.spreadsheets.values.append({
     spreadsheetId: getSpreadsheetId(), range: `${USERS_SHEET}!A:Z`,
     valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
     requestBody: { values: [valuesForUser(user)] }
   });
+  invalidateUsersCache();
 }
 
 async function updateUserRow(rowNumber, user) {
+  invalidateUsersCache();
   const sheets = await ensureUsersSheet();
   await sheets.spreadsheets.values.update({
     spreadsheetId: getSpreadsheetId(), range: `${USERS_SHEET}!A${rowNumber}:${columnLetter((usersHeaders || USER_HEADERS).length)}${rowNumber}`, 
     valueInputOption: 'RAW', requestBody: { values: [valuesForUser(user)] }
   });
+  invalidateUsersCache();
 }
 
 async function hashPassword(password) {
@@ -461,7 +495,7 @@ async function remapBranchId(oldId, newId) {
                 ELSE COALESCE(sess::jsonb->'currentBranchId', '""'::jsonb) END, true),
          '{user,branchIds}',
          COALESCE((
-           SELECT jsonb_agg(CASE WHEN item = to_jsonb($1::text) THEN to_jsonb($2::text) ELSE item END)
+           SELECT jsonb_agg(CASE WHEN value = to_jsonb($1::text) THEN to_jsonb($2::text) ELSE value END)
            FROM jsonb_array_elements(COALESCE(sess::jsonb #> '{user,branchIds}', '[]'::jsonb)) AS items(value)
          ), '[]'::jsonb), true
        )::json

@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { getSheets, getSpreadsheetId } = require("../../config/google");
+const { getSheets, getSpreadsheetId, sanitizeCellValue } = require("../../config/google");
 const { requireAuth } = require("../auth/auth.middleware");
 const auth = require("../auth/auth.service");
 const branchService = require("../branches/branches.service");
@@ -60,7 +60,16 @@ async function ensureSheet(title, headers) {
  if(!current.some(v=>clean(v))) await sheets.spreadsheets.values.update({spreadsheetId,range:`${quote(title)}!A1:${String.fromCharCode(64+headers.length)}1`,valueInputOption:"RAW",requestBody:{values:[headers]}});
  else if(headers.some((h,i)=>clean(current[i]).toUpperCase()!==h)) throw new Error(`${title} มีหัวคอลัมน์ไม่ตรงตามระบบ กรุณาตรวจสอบชีต`);
 }
-async function ensureSheets() { await ensureSheet(SHEET,HEADERS); await ensureSheet(RECORDER_SHEET,RECORDER_HEADERS); await ensureSheet(ALERT_SHEET,ALERT_HEADERS); }
+// Check/create the three sheets once per process instead of on every request
+// (each check costs several Google Sheets API calls). Retries after a failure.
+let ensureSheetsPromise = null;
+async function ensureSheets() {
+ if (!ensureSheetsPromise) {
+  ensureSheetsPromise = (async () => { await ensureSheet(SHEET,HEADERS); await ensureSheet(RECORDER_SHEET,RECORDER_HEADERS); await ensureSheet(ALERT_SHEET,ALERT_HEADERS); })()
+   .catch(error => { ensureSheetsPromise = null; throw error; });
+ }
+ return ensureSheetsPromise;
+}
 async function readRecords() { await ensureSheets(); const r=await getSheets().then(s=>s.spreadsheets.values.get({spreadsheetId:getSpreadsheetId(),range:`${quote(SHEET)}!A:J`})); return parseRows(r.data.values||[]); }
 async function authorizedBranch(req) {
  const session=auth.getSession(req); const bid=clean(session?.currentBranchId); if(!bid||bid==="ALL") throw Object.assign(new Error("กรุณาเลือกสาขาที่ปฏิบัติงานก่อนใช้งาน"),{status:400});
@@ -77,7 +86,7 @@ router.get("/records",async(req,res)=>{ try { const {bid}=await authorizedBranch
 router.post("/records",async(req,res)=>{ try {
  const {bid,branch,user}=await authorizedBranch(req); const body=req.body||{}; const date=clean(body.date),time=clean(body.time),type=clean(body.type).toLowerCase(),value=Number(body.value);
  if(!validDate(date)) return res.status(400).json({success:false,message:"กรุณาระบุวันที่ให้ถูกต้อง"}); if(!TIMES.has(time)) return res.status(400).json({success:false,message:"รอบเวลาต้องเป็น 09:00 หรือ 16:00"}); if(!TYPES.has(type)) return res.status(400).json({success:false,message:"ประเภทการตรวจไม่ถูกต้อง"}); if(body.value===""||body.value===null||body.value===undefined||!Number.isFinite(value)) return res.status(400).json({success:false,message:"ค่าที่วัดได้ต้องเป็นตัวเลข"});
- await ensureSheets(); const sheets=await getSheets(), spreadsheetId=getSpreadsheetId(), now=new Date().toISOString(); const recordId=`TC-${date.replace(/-/g,"")}-${time.replace(":","")}-${Math.random().toString(36).slice(2,8).toUpperCase()}`; const recorder=clean(user.fullName||user.username||req.authUser?.fullName||req.authUser?.username); const source=clean(body.source)==="E-StockScan"?"E-StockScan":(clean(body.source)||"FORM"); const remark=clean(body.remark),status=rangeStatus(type,value),std=standards(type);
+ await ensureSheets(); const sheets=await getSheets(), spreadsheetId=getSpreadsheetId(), now=new Date().toISOString(); const recordId=`TC-${date.replace(/-/g,"")}-${time.replace(":","")}-${Math.random().toString(36).slice(2,8).toUpperCase()}`; const recorder=clean(user.fullName||user.username||req.authUser?.fullName||req.authUser?.username); const source=clean(body.source)==="E-StockScan"?"E-StockScan":(clean(body.source)||"FORM"); const remark=sanitizeCellValue(clean(body.remark)),status=rangeStatus(type,value),std=standards(type);
  await sheets.spreadsheets.values.append({spreadsheetId,range:`${quote(SHEET)}!A:J`,valueInputOption:"USER_ENTERED",insertDataOption:"INSERT_ROWS",requestBody:{values:[[recordId,date,time,type,value,bid,recorder,source,remark,status]]}});
 const recorderId = `TCR-${recordId}`;
 

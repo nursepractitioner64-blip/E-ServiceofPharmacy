@@ -4,6 +4,19 @@
    ===================================================== */
 
 let receiveStockInitialized = false;
+
+// Escape ข้อมูลจาก Google Sheets ก่อนแสดงผล ป้องกัน XSS
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+// อนุญาตเฉพาะ URL รูป QR แบบ http(s) หรือ data:image เท่านั้น
+function safeImageUrl(value) {
+  const url = String(value ?? "").trim();
+  return /^(https?:\/\/|data:image\/)/i.test(url) ? url : "";
+}
 let receiveSubmitBound = false;
 
 /* =========================
@@ -154,10 +167,12 @@ async function loadReceiveStock() {
          QR HTML
          ========================= */
 
-      const qrHtml = qr
+      const qrUrl = safeImageUrl(qr);
+
+      const qrHtml = qrUrl
         ? `
           <img
-            src="${qr}"
+            src="${esc(qrUrl)}"
             width="60"
             height="60"
             alt="QR Code"
@@ -181,31 +196,31 @@ async function loadReceiveStock() {
         <tr>
 
           <td>
-            ${dateIn}
+            ${esc(dateIn)}
           </td>
 
           <td>
-            ${code}
+            ${esc(code)}
           </td>
 
           <td>
-            ${name}
+            ${esc(name)}
           </td>
 
           <td>
-            ${qty}
+            ${esc(qty)}
           </td>
 
           <td>
-            ${unit}
+            ${esc(unit)}
           </td>
 
           <td>
-            ${lot}
+            ${esc(lot)}
           </td>
 
           <td>
-            ${exp}
+            ${esc(exp)}
           </td>
 
           <td class="rsm-qrcode-cell">

@@ -65,8 +65,18 @@ exports.create = async (req, res) => {
 
   try {
 
+    // ผู้บันทึกต้องมาจาก Session ที่ Server ตรวจสอบแล้ว ไม่เชื่อค่าจาก Browser
+    const user = String(
+      req.authUser?.fullName ||
+      req.authUser?.username ||
+      ""
+    ).trim();
+
     const result =
-      await service.create(req.body);
+      await service.create({
+        ...(req.body || {}),
+        user
+      });
 
     res.json({
       ok: true,
@@ -77,7 +87,7 @@ exports.create = async (req, res) => {
 
     console.error(err);
 
-    res.status(500).json({
+    res.status(err.status || 500).json({
       ok: false,
       message: err.message
     });

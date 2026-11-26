@@ -251,6 +251,7 @@ router.get(
 
 router.get(
   "/drug-master",
+  requireAuth,
   async (req, res) => {
 
     try {
