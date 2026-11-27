@@ -41,8 +41,23 @@ h1 {
 
 .toolbar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   margin-bottom: 15px;
+}
+
+.toolbar label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.toolbar select {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2937;
 }
 
 button {
@@ -112,8 +127,9 @@ th {
 /* =====================================================
  * PRINT AREA
  *
- * 1 sheet = 88 x 58 mm
- * 2 labels = 29 mm each
+ * 1 print sheet = 50 x 160 mm
+ * 2 vertical labels per sheet
+ * Each label = 50 x 80 mm
 ===================================================== */
 
 #printArea {
@@ -123,8 +139,8 @@ th {
 }
 
 .sheet {
-  width: 88mm;
-  height: 58mm;
+  width: 50mm;
+  height: 160mm;
   margin: 0;
   padding: 0;
 
@@ -139,20 +155,21 @@ th {
 }
 
 .label {
-  width: 88mm;
-  height: 29mm;
-
-  flex: 0 0 29mm;
+  width: 50mm;
+  height: 80mm;
+  flex: 0 0 80mm;
 
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
 
-  padding: 1.5mm;
+  padding: 3mm;
+  gap: 1.5mm;
 
   overflow: hidden;
-
-  border-bottom: .5px dashed #000;
+  background: #fff;
+  border-bottom: .5px dashed #64748b;
 }
 
 .label:last-child {
@@ -161,60 +178,55 @@ th {
 
 .left {
   min-width: 0;
-  flex: 1;
-  padding-right: 1mm;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .code {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: bold;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .name {
-  margin-top: 1mm;
-  font-size: 10px;
-  line-height: 1.2;
-
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: 2mm;
+  font-size: 9px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .lot,
 .exp {
-  margin-top: .8mm;
-  font-size: 10px;
-  line-height: 1.15;
+  margin-top: 2mm;
+  font-size: 8px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .right {
-  width: 25mm;
-  flex: 0 0 25mm;
-
+  width: 24mm;
+  flex: 0 0 24mm;
   text-align: center;
 }
 
 .qr {
   display: block;
-
-  width: 21mm;
-  height: 21mm;
-
+  width: 23mm;
+  height: 23mm;
   margin: 0 auto;
-
   object-fit: contain;
 }
 
 .user {
-  margin-top: .5mm;
-
+  margin-top: 1.5mm;
   font-size: 6px;
-  line-height: 1;
-
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.15;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 
@@ -223,7 +235,7 @@ th {
 ===================================================== */
 
 @page {
-  size: 88mm 58mm;
+  size: 50mm 160mm;
   margin: 0;
 }
 
@@ -231,7 +243,6 @@ th {
 
   html,
   body {
-    width: 88mm;
     margin: 0 !important;
     padding: 0 !important;
     background: #fff;
@@ -250,11 +261,18 @@ th {
     position: absolute;
     left: 0;
     top: 0;
-    width: 88mm;
+    width: var(--sticker-width, 50mm);
+    margin: 0;
+    padding: 0;
   }
 
   .sheet {
     margin: 0;
+    padding: 0;
+  }
+
+  .label {
+    flex-shrink: 0;
   }
 
   .toolbar,
@@ -275,6 +293,11 @@ th {
     <h1>พิมพ์สติกเกอร์ยา</h1>
 
     <div class="toolbar">
+      <label for="stickerSize">ขนาดสติกเกอร์</label>
+      <select id="stickerSize" aria-label="เลือกขนาดสติกเกอร์">
+        <option value="50x80">50 × 80 mm</option>
+        <option value="60x90">60 × 90 mm</option>
+      </select>
       <button id="printBtn" type="button">
         พิมพ์รายการที่เลือก
       </button>

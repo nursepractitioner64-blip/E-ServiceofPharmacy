@@ -9,6 +9,34 @@ const STICKER_API = "/sticker-print/api/movement";
 let stickerData = [];
 let filteredData = [];
 
+const STICKER_SIZES = {
+  "50x80": { width: 50, height: 80 },
+  "60x90": { width: 60, height: 90 }
+};
+
+function selectedStickerSize() {
+  const selector = $("stickerSize");
+  return STICKER_SIZES[selector?.value] || STICKER_SIZES["50x80"];
+}
+
+function applyPrintPageSize(size) {
+  const pageStyleId = "stickerDynamicPageSize";
+  let pageStyle = $(pageStyleId);
+  if (!pageStyle) {
+    pageStyle = document.createElement("style");
+    pageStyle.id = pageStyleId;
+    document.head.appendChild(pageStyle);
+  }
+
+  pageStyle.textContent =
+    `@page { size: ${size.width}mm ${size.height * 2}mm; margin: 0; }`;
+
+  document.documentElement.style.setProperty(
+    "--sticker-width",
+    `${size.width}mm`
+  );
+}
+
 
 function $(id) {
   return document.getElementById(id);
@@ -237,6 +265,11 @@ function buildPrintArea(items) {
 
   printArea.innerHTML = "";
 
+  const size = selectedStickerSize();
+  const sheetHeight = size.height * 2;
+  printArea.style.width = `${size.width}mm`;
+  applyPrintPageSize(size);
+
   for (
     let i = 0;
     i < items.length;
@@ -247,13 +280,17 @@ function buildPrintArea(items) {
       document.createElement("div");
 
     sheet.className = "sheet";
+    sheet.style.width = `${size.width}mm`;
+    sheet.style.height = `${sheetHeight}mm`;
 
     items
       .slice(i, i + 2)
       .forEach(item => {
-        sheet.appendChild(
-          buildSticker(item)
-        );
+        const label = buildSticker(item);
+        label.style.width = `${size.width}mm`;
+        label.style.height = `${size.height}mm`;
+        label.style.flexBasis = `${size.height}mm`;
+        sheet.appendChild(label);
       });
 
     printArea.appendChild(sheet);
