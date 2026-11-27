@@ -1,8 +1,7 @@
 /*
  * Sticker Print
- * Vaccine sticker source:
- *   VACCINE_MOVEMENT (same stock ledger used by E-StockScan DISPENSE)
- *   GET /sticker-print/api/movement
+ * Sticker source: INVENTORY_MOVEMENT (same ledger as SESSION count)
+ * QR payload: MOVEMENT_ID
  */
 
 const STICKER_API = "/sticker-print/api/movement";
@@ -32,15 +31,11 @@ function escapeHtml(value) {
 
 
 function makeQrUrl(item) {
-  if (item.QRCODE) {
-    return item.QRCODE;
+  // SESSION ค้นหารายการด้วย MOVEMENT_ID; ห้ามใช้ CODE|LOT|EXP เป็น QR payload
+  const payload = String(item.MOVEMENT_ID || "").trim();
+  if (!payload) {
+    throw new Error("รายการนี้ไม่มี MOVEMENT_ID จึงไม่สามารถสร้าง QR สำหรับ SESSION ได้");
   }
-
-  const payload = [
-    item.CODE || "",
-    item.LOT || "",
-    item.EXP || ""
-  ].join("|");
 
   return (
     "https://api.qrserver.com/v1/create-qr-code/" +
@@ -86,13 +81,7 @@ async function loadStickerData() {
 
   stickerData =
     Array.isArray(json?.data)
-      ? json.data.filter(
-          item =>
-            String(item.TYPE || "")
-              .trim()
-              .toUpperCase() === "IN"
-            || !item.TYPE
-        )
+      ? json.data.filter(item => String(item.MOVEMENT_ID || "").trim())
       : [];
 
   filteredData = [...stickerData];
@@ -112,7 +101,7 @@ function renderTable() {
   if (!filteredData.length) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="5" class="empty">
+        <td colspan="6" class="empty">
           ไม่พบรายการยา
         </td>
       </tr>
@@ -138,6 +127,7 @@ function renderTable() {
         >
       </td>
 
+      <td>${escapeHtml(item.MOVEMENT_ID)}</td>
       <td>${escapeHtml(item.CODE)}</td>
       <td>${escapeHtml(item.NAME)}</td>
       <td>${escapeHtml(item.LOT)}</td>
@@ -207,6 +197,10 @@ function buildSticker(item) {
 
       <div class="name">
         ${escapeHtml(item.NAME)}
+      </div>
+
+      <div class="lot">
+        ID: ${escapeHtml(item.MOVEMENT_ID)}
       </div>
 
       <div class="lot">
@@ -336,6 +330,7 @@ function bindStickerEvents() {
         filteredData =
           stickerData.filter(item =>
             [
+              item.MOVEMENT_ID,
               item.CODE,
               item.NAME,
               item.LOT,
@@ -429,7 +424,7 @@ async function initStickerPrint() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="5" class="error">
+          <td colspan="6" class="error">
             ${escapeHtml(err.message)}
           </td>
         </tr>

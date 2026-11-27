@@ -1,14 +1,11 @@
-const express = require("express");
-const router = express.Router();
-const controller =
-  require("./sticker.controller");
-const { requireAuth } = require("../auth/auth.middleware");
+'use strict';
 
-// ข้อมูล Sticker (VACCINE_MOVEMENT) ต้องเข้าสู่ระบบก่อน
-router.get(
-  "/api/movement",
-  requireAuth,
-  controller.getMovement
-);
+const express = require('express');
+const router = express.Router();
+const controller = require('./sticker.controller');
+const { requireAuth, requireBranch } = require('../auth/auth.middleware');
+
+// Sticker ต้องใช้ข้อมูล INVENTORY_MOVEMENT ของสาขาที่เลือกเท่านั้น
+router.get('/api/movement', requireAuth, requireBranch, controller.getMovement);
 
 module.exports = router;
