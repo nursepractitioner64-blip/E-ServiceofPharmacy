@@ -55,27 +55,18 @@ test('Printed QR payload is MOVEMENT_ID, not CODE|LOT|EXP', () => {
 });
 
 
-test('Sticker Print uses two vertical 50x80 mm labels per 50x160 mm print sheet', () => {
+test('Sticker Print preserves the working 88x58 sheet and supports 80x50 sheet with two half-height labels', () => {
   const view = read('src/modules/sticker-print/sticker.view.html');
   const client = read('src/modules/sticker-print/sticker.js');
 
-  assert.match(view, /@page\s*\{\s*size:\s*50mm\s+160mm;/);
-  assert.match(view, /\.sheet\s*\{[^}]*width:\s*50mm;[^}]*height:\s*160mm;/s);
-  assert.match(view, /\.label\s*\{[^}]*width:\s*50mm;[^}]*height:\s*80mm;/s);
+  assert.match(view, /value="88x58">88 × 58 mm/);
+  assert.match(view, /value="80x50">80 × 50 mm/);
+  assert.match(client, /"88x58":\s*\{\s*width:\s*88,\s*height:\s*58,\s*labelHeight:\s*29\s*\}/);
+  assert.match(client, /"80x50":\s*\{\s*width:\s*80,\s*height:\s*50,\s*labelHeight:\s*25\s*\}/);
+  assert.match(client, /const sheetHeight = size\.height/);
+  assert.match(client, /size\.width\}mm \$\{size\.height\}mm/);
+  assert.match(client, /size\.labelHeight/);
+  assert.match(view, /data-sticker-size="80x50"/);
+  assert.match(view, /flex-direction:\s*column/);
   assert.match(client, /i\s*\+=\s*2/);
-});
-
-
-test('Sticker Print offers both supported label sizes and applies two-up vertical print dimensions', () => {
-  const view = read('src/modules/sticker-print/sticker.view.html');
-  const client = read('src/modules/sticker-print/sticker.js');
-
-  assert.match(view, /<select id="stickerSize"/);
-  assert.match(view, /value="50x80">50 × 80 mm/);
-  assert.match(view, /value="60x90">60 × 90 mm/);
-  assert.match(client, /"50x80":\s*\{\s*width:\s*50,\s*height:\s*80\s*\}/);
-  assert.match(client, /"60x90":\s*\{\s*width:\s*60,\s*height:\s*90\s*\}/);
-  assert.match(client, /size\.height \* 2/);
-  assert.match(client, /i\s*\+=\s*2/);
-  assert.match(client, /@page \{ size:/);
 });
