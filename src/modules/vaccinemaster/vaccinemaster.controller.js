@@ -804,9 +804,7 @@ const data =
 
   await service.getVaccineStock(
 
-    code,
-
-    req.authBranchId
+    code
 
   );
 
@@ -1234,9 +1232,7 @@ const result =
 
     target,
 
-    remark,
-
-    branchId: req.authBranchId
+    remark
 
   });
 
@@ -1383,7 +1379,7 @@ async function getVaccineMasterByCode(req, res) {
 
 async function getVaccineDispenseHistory(req, res) {
   try {
-    const data = await service.getVaccineDispenseHistory(req.authBranchId);
+    const data = await service.getVaccineDispenseHistory();
 
     return res.json({
       success: true,

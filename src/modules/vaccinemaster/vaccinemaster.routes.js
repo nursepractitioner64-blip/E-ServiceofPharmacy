@@ -8,7 +8,7 @@ const express = require("express");
 const router =
   express.Router();
 
-const { requireAuth, requireAdmin, requireBranch } =
+const { requireAuth, requireAdmin } =
   require("../auth/auth.middleware");
 
 
@@ -73,7 +73,6 @@ router.get(
 
 router.get(
   "/stock/movements",
-  requireBranch,
   controller.getVaccineDispenseHistory
 );
 
@@ -85,7 +84,6 @@ router.get(
 
 router.post(
   "/stock",
-  requireBranch,
   controller.createVaccineStock
 );
 
@@ -97,7 +95,6 @@ router.post(
 
 router.get(
   "/:code/stock",
-  requireBranch,
   controller.getVaccineStock
 );
 

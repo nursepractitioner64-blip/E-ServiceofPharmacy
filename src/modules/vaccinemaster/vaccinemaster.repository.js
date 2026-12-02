@@ -38,8 +38,7 @@ const {
 
   updateRow,
 
-  deleteRow,
-  ensureHeader
+  deleteRow
 
 } = require("../../config/google");
 
@@ -464,9 +463,7 @@ function normalizeMovement(row = {}) {
 
         )
 
-      ),
-
-    branchId: clean(getRowValue(row, "BRANCH_ID"))
+      )
 
   };
 
@@ -1099,9 +1096,7 @@ function buildVaccineStock(
 
   rows = [],
 
-  code,
-
-  branchId = ""
+  code
 
 ) {
 
@@ -1133,8 +1128,9 @@ function buildVaccineStock(
 
     if (
 
-      row.code.toUpperCase() !== wanted ||
-      (branchId && row.branchId !== clean(branchId))
+      row.code.toUpperCase() !==
+
+      wanted
 
     ) {
 
@@ -1274,9 +1270,7 @@ function buildVaccineStock(
 
 \========================================================= */
 
-async function getVaccineStock(code, branchId) {
-
-  await ensureHeader(MOVEMENT_SHEET, "BRANCH_ID");
+async function getVaccineStock(code) {
 
   const wanted =
 
@@ -1300,9 +1294,7 @@ async function getVaccineStock(code, branchId) {
 
     rows,
 
-    wanted,
-
-    branchId
+    wanted
 
   );
 
@@ -1377,12 +1369,6 @@ async function createVaccineStockUnlocked(
   const remark =
 
     clean(data.remark);
-
-  const branchId = clean(data.branchId);
-
-  if (!branchId) {
-    throw new Error("ไม่พบ BRANCH_ID สำหรับบันทึกรายการวัคซีน");
-  }
 
   /* =======================================================
 
@@ -1574,9 +1560,7 @@ async function createVaccineStockUnlocked(
 
         movementRows,
 
-        code,
-
-        branchId
+        code
 
       );
 
@@ -1742,8 +1726,6 @@ async function createVaccineStockUnlocked(
 
       movementId,
 
-    BRANCH_ID: branchId,
-
     TYPE:
 
       type,
@@ -1826,8 +1808,6 @@ async function createVaccineStockUnlocked(
 
   ======================================================= */
 
-  await ensureHeader(MOVEMENT_SHEET, "BRANCH_ID");
-
   await appendRow(
 
     MOVEMENT_SHEET,
@@ -1892,8 +1872,7 @@ async function createVaccineStock(data = {}) {
 
 
 
-async function getVaccineDispenseHistory(branchId) {
-  await ensureHeader(MOVEMENT_SHEET, "BRANCH_ID");
+async function getVaccineDispenseHistory() {
   console.log("[Vaccine Movement] Reading sheet:", MOVEMENT_SHEET);
 
   const rows = await readRows(MOVEMENT_SHEET);
@@ -1905,8 +1884,7 @@ async function getVaccineDispenseHistory(branchId) {
     rows?.[0] ? Object.keys(rows[0]) : []
   );
 
-  const selectedBranch = clean(branchId);
-  return (rows || []).map(normalizeMovement).filter(row => row.branchId === selectedBranch);
+  return (rows || []).map(normalizeMovement);
 }
 
 

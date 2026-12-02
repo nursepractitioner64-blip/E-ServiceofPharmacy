@@ -51,18 +51,27 @@
         <div class="eq-form-field"><label for="eqLocation">สถานที่ติดตั้ง</label><input id="eqLocation" maxlength="160" placeholder="เช่น ห้องตรวจ 1"></div>
         <div class="eq-form-field"><label for="eqInstallDate">วันที่เริ่มใช้งาน</label><input id="eqInstallDate" type="date"></div>
         <div class="eq-form-field"><label for="eqPhotoUrl">ลิงก์รูปภาพ (ถ้ามี)</label><input id="eqPhotoUrl" type="url" maxlength="500" placeholder="https://..."></div>
+        <div class="eq-form-field" id="eqAssetStatusField" hidden><label for="eqAssetStatus">สถานะ</label><select id="eqAssetStatus"><option value="ACTIVE">ใช้งาน</option><option value="INACTIVE">ปิดใช้งาน (เลิกใช้/ส่งซ่อมถาวร)</option></select></div>
       </div>
       <div class="eq-form-actions"><button class="eq-btn eq-btn-primary" type="submit" id="eqSaveAsset"><i class="fa-solid fa-plus"></i> ลงทะเบียนอุปกรณ์</button><button class="eq-btn eq-btn-light" type="button" id="eqResetAsset">ล้างข้อมูล</button></div>
       <div class="eq-inline-error" id="eqAssetMessage" role="status"></div>
     </form>
     <div class="eq-list-card">
-      <div class="eq-list-heading"><h3>รายการอุปกรณ์ของสาขา</h3><button class="eq-btn eq-btn-light eq-btn-sm" id="eqReloadAssets" type="button"><i class="fa-solid fa-rotate"></i> โหลดใหม่</button></div>
+      <div class="eq-list-heading"><h3>รายการอุปกรณ์ของสาขา</h3><div class="eq-list-tools"><label class="eq-inline-check"><input type="checkbox" id="eqShowInactive"> แสดงที่ปิดใช้งาน</label><button class="eq-btn eq-btn-light eq-btn-sm" id="eqReloadAssets" type="button"><i class="fa-solid fa-rotate"></i> โหลดใหม่</button></div></div>
       <div class="eq-table-wrap"><table class="eq-table"><thead><tr><th>CODE</th><th>ชื่ออุปกรณ์</th><th>รหัสเครื่อง</th><th>ยี่ห้อ / รุ่น</th><th>Serial Number</th><th>สถานที่</th><th>QR</th></tr></thead><tbody id="eqAssetsBody"><tr><td colspan="7" class="eq-empty">กำลังโหลดข้อมูล...</td></tr></tbody></table></div>
     </div>
   </section>
 
   <section class="eq-panel" data-eq-panel="master">
-    <div class="eq-panel-heading"><div><h2>Equipment Master</h2><p>Admin ส่วนกลางกำหนดประเภทอุปกรณ์ รอบตรวจ และ Checklist กลาง</p></div></div>
+    <div class="eq-panel-heading"><div><h2>Equipment Master</h2><p>Admin ส่วนกลางกำหนดประเภทอุปกรณ์ รอบตรวจ และรายการตรวจ (Checklist) ที่ทุกสาขาใช้ร่วมกัน</p></div></div>
+    <div class="eq-howto">
+      <strong><i class="fa-solid fa-circle-info"></i> แก้ไขรายการตรวจ</strong>
+      <ol>
+        <li>ในตาราง “รายการ Master” ด้านล่าง กดปุ่ม <b>แก้ไขรายการตรวจ</b> ในแถวของอุปกรณ์</li>
+        <li>แก้ข้อความ เพิ่ม/ลบ/เลื่อนลำดับข้อ แล้วกด <b>บันทึกรายการตรวจ</b></li>
+        <li>ระบบเก็บเป็นเวอร์ชันใหม่ ผลตรวจเก่ายังแสดงตามรายการเดิม ผู้ที่กำลังกรอกอยู่ต้องสแกน QR ใหม่</li>
+      </ol>
+    </div>
     <form id="eqMasterForm" class="eq-form-card">
       <div class="eq-form-grid">
         <div class="eq-form-field"><label for="eqMasterCode">MASTER CODE *</label><input id="eqMasterCode" required maxlength="30" placeholder="เช่น ABC001"></div>
@@ -71,6 +80,7 @@
         <div class="eq-form-field"><label for="eqMasterCycle">รอบตรวจ</label><select id="eqMasterCycle"><option value="DAILY">ทุกวัน</option><option value="WEEKLY">ทุกสัปดาห์</option><option value="MONTHLY">ทุกเดือน</option><option value="CUSTOM">กำหนดเอง</option></select></div>
         <div class="eq-form-field"><label for="eqMasterInterval">จำนวนรอบ</label><input id="eqMasterInterval" type="number" min="1" max="365" value="1"></div>
         <div class="eq-form-field"><label for="eqMasterCycleUnit">หน่วยรอบ (กำหนดเอง)</label><select id="eqMasterCycleUnit"><option value="DAY">วัน</option><option value="WEEK">สัปดาห์</option><option value="MONTH">เดือน</option></select></div>
+        <div class="eq-form-field" id="eqMasterStatusField" hidden><label for="eqMasterStatus">สถานะ</label><select id="eqMasterStatus"><option value="ACTIVE">ใช้งาน</option><option value="INACTIVE">ปิดใช้งาน</option></select></div>
         <div class="eq-form-field eq-field-wide"><label for="eqMasterDescription">รายละเอียด</label><textarea id="eqMasterDescription" rows="2" maxlength="1000"></textarea></div>
       </div>
       <div class="eq-form-actions"><button class="eq-btn eq-btn-primary" type="submit" id="eqSaveMaster"><i class="fa-solid fa-plus"></i> เพิ่ม Master</button><button class="eq-btn eq-btn-light" type="button" id="eqResetMaster">ล้างข้อมูล</button></div>
@@ -78,12 +88,12 @@
     </form>
     <div class="eq-list-card">
       <div class="eq-list-heading"><h3>รายการ Master</h3><button class="eq-btn eq-btn-light eq-btn-sm" id="eqReloadMasters" type="button"><i class="fa-solid fa-rotate"></i> โหลดใหม่</button></div>
-      <div class="eq-table-wrap"><table class="eq-table"><thead><tr><th>CODE</th><th>ชื่ออุปกรณ์</th><th>รอบตรวจ</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody id="eqMastersBody"></tbody></table></div>
+      <div class="eq-table-wrap"><table class="eq-table"><thead><tr><th>CODE</th><th>ชื่ออุปกรณ์</th><th>รอบตรวจ</th><th>รายการตรวจ</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody id="eqMastersBody"></tbody></table></div>
     </div>
-    <div class="eq-list-card" id="eqChecklistEditor" hidden>
-      <div class="eq-list-heading"><div><h3 id="eqChecklistTitle">Checklist Master</h3><p>การบันทึกแบบตรวจใหม่จะสร้างเวอร์ชันใหม่ และเก็บประวัติแบบเดิมไว้</p></div></div>
+    <div class="eq-list-card eq-checklist-editor" id="eqChecklistEditor" hidden>
+      <div class="eq-list-heading"><div><h3 id="eqChecklistTitle">รายการตรวจ</h3><p id="eqChecklistVersion">การบันทึกจะสร้างเวอร์ชันใหม่ และเก็บประวัติแบบเดิมไว้</p></div><button class="eq-btn eq-btn-light eq-btn-sm" type="button" id="eqCloseChecklist"><i class="fa-solid fa-xmark"></i> ปิด</button></div>
       <div id="eqChecklistItems"></div>
-      <div class="eq-form-actions"><button class="eq-btn eq-btn-light" type="button" id="eqAddChecklistItem"><i class="fa-solid fa-plus"></i> เพิ่มรายการตรวจ</button><button class="eq-btn eq-btn-primary" type="button" id="eqSaveChecklist"><i class="fa-solid fa-floppy-disk"></i> บันทึก Checklist เวอร์ชันใหม่</button></div>
+      <div class="eq-form-actions"><button class="eq-btn eq-btn-light" type="button" id="eqAddChecklistItem"><i class="fa-solid fa-plus"></i> เพิ่มข้อตรวจ</button><button class="eq-btn eq-btn-primary" type="button" id="eqSaveChecklist"><i class="fa-solid fa-floppy-disk"></i> บันทึกรายการตรวจ</button></div>
       <div class="eq-inline-error" id="eqChecklistMessage" role="status"></div>
     </div>
   </section>

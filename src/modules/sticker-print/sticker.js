@@ -1,51 +1,14 @@
 /*
  * Sticker Print
- * Sticker source: INVENTORY_MOVEMENT (same ledger as SESSION count)
- * QR payload: MOVEMENT_ID
+ * Vaccine sticker source:
+ *   VACCINE_MOVEMENT (same stock ledger used by E-StockScan DISPENSE)
+ *   GET /sticker-print/api/movement
  */
 
 const STICKER_API = "/sticker-print/api/movement";
 
 let stickerData = [];
 let filteredData = [];
-
-// Physical sheet sizes supported by the working sticker layout.
-// Each sheet contains two labels stacked vertically.
-const STICKER_SIZES = {
-  "88x58": { width: 88, height: 58, labelHeight: 29 },
-  "80x50": { width: 80, height: 50, labelHeight: 25 }
-};
-
-function selectedStickerSize() {
-  const selector = $("stickerSize");
-  return STICKER_SIZES[selector?.value] || STICKER_SIZES["88x58"];
-}
-
-function applyPrintPageSize(size) {
-  const pageStyleId = "stickerDynamicPageSize";
-  let pageStyle = $(pageStyleId);
-  if (!pageStyle) {
-    pageStyle = document.createElement("style");
-    pageStyle.id = pageStyleId;
-    document.head.appendChild(pageStyle);
-  }
-
-  pageStyle.textContent =
-    `@page { size: ${size.width}mm ${size.height}mm; margin: 0; }`;
-
-  document.documentElement.style.setProperty(
-    "--sticker-width",
-    `${size.width}mm`
-  );
-  document.documentElement.style.setProperty(
-    "--sticker-height",
-    `${size.labelHeight}mm`
-  );
-  document.documentElement.style.setProperty(
-    "--sticker-sheet-height",
-    `${size.height}mm`
-  );
-}
 
 
 function $(id) {
@@ -69,11 +32,15 @@ function escapeHtml(value) {
 
 
 function makeQrUrl(item) {
-  // SESSION ค้นหารายการด้วย MOVEMENT_ID; ห้ามใช้ CODE|LOT|EXP เป็น QR payload
-  const payload = String(item.MOVEMENT_ID || "").trim();
-  if (!payload) {
-    throw new Error("รายการนี้ไม่มี MOVEMENT_ID จึงไม่สามารถสร้าง QR สำหรับ SESSION ได้");
+  if (item.QRCODE) {
+    return item.QRCODE;
   }
+
+  const payload = [
+    item.CODE || "",
+    item.LOT || "",
+    item.EXP || ""
+  ].join("|");
 
   return (
     "https://api.qrserver.com/v1/create-qr-code/" +
@@ -119,7 +86,13 @@ async function loadStickerData() {
 
   stickerData =
     Array.isArray(json?.data)
-      ? json.data.filter(item => String(item.MOVEMENT_ID || "").trim())
+      ? json.data.filter(
+          item =>
+            String(item.TYPE || "")
+              .trim()
+              .toUpperCase() === "IN"
+            || !item.TYPE
+        )
       : [];
 
   filteredData = [...stickerData];
@@ -139,7 +112,7 @@ function renderTable() {
   if (!filteredData.length) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="6" class="empty">
+        <td colspan="5" class="empty">
           ไม่พบรายการยา
         </td>
       </tr>
@@ -165,7 +138,6 @@ function renderTable() {
         >
       </td>
 
-      <td>${escapeHtml(item.MOVEMENT_ID)}</td>
       <td>${escapeHtml(item.CODE)}</td>
       <td>${escapeHtml(item.NAME)}</td>
       <td>${escapeHtml(item.LOT)}</td>
@@ -238,10 +210,6 @@ function buildSticker(item) {
       </div>
 
       <div class="lot">
-        ID: ${escapeHtml(item.MOVEMENT_ID)}
-      </div>
-
-      <div class="lot">
         LOT: ${escapeHtml(item.LOT)}
       </div>
 
@@ -275,12 +243,6 @@ function buildPrintArea(items) {
 
   printArea.innerHTML = "";
 
-  const size = selectedStickerSize();
-  const sheetHeight = size.height;
-  printArea.style.width = `${size.width}mm`;
-  printArea.dataset.stickerSize = `${size.width}x${size.height}`;
-  applyPrintPageSize(size);
-
   for (
     let i = 0;
     i < items.length;
@@ -291,17 +253,13 @@ function buildPrintArea(items) {
       document.createElement("div");
 
     sheet.className = "sheet";
-    sheet.style.width = `${size.width}mm`;
-    sheet.style.height = `${sheetHeight}mm`;
 
     items
       .slice(i, i + 2)
       .forEach(item => {
-        const label = buildSticker(item);
-        label.style.width = `${size.width}mm`;
-        label.style.height = `${size.labelHeight}mm`;
-        label.style.flexBasis = `${size.labelHeight}mm`;
-        sheet.appendChild(label);
+        sheet.appendChild(
+          buildSticker(item)
+        );
       });
 
     printArea.appendChild(sheet);
@@ -378,7 +336,6 @@ function bindStickerEvents() {
         filteredData =
           stickerData.filter(item =>
             [
-              item.MOVEMENT_ID,
               item.CODE,
               item.NAME,
               item.LOT,
@@ -472,7 +429,7 @@ async function initStickerPrint() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="6" class="error">
+          <td colspan="5" class="error">
             ${escapeHtml(err.message)}
           </td>
         </tr>

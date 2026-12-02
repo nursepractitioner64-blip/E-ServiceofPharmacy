@@ -1,11 +1,11 @@
 const express = require("express");
 const router = express.Router();
 
+const { GoogleSpreadsheet } = require("google-spreadsheet");
+const { JWT } = require("google-auth-library");
 const {
-  readRows,
-  appendRow,
-  updateRow,
-  deleteRow,
+  getServiceAccountCredentials,
+  getSpreadsheetId,
   sanitizeCellValue
 } = require("../../config/google");
 const { requireAuth, requireAdmin } = require("../auth/auth.middleware");
@@ -19,21 +19,43 @@ const { requireAuth, requireAdmin } = require("../auth/auth.middleware");
 router.use(requireAuth);
 
 /* =====================================================
-   INVENTORY MASTER DATA ACCESS
-   ใช้ Central Google Sheets Cache + Queue ร่วมกับทุก Module
+   GOOGLE SHEET
+   ใช้ข้อมูลรับรองชุดเดียวกับ config/google.js
+   (รองรับ GOOGLE_SERVICE_ACCOUNT JSON, EMAIL+KEY และ service-account.json)
+   สร้างแบบ lazy เพื่อไม่ให้ server ล้มตอนเริ่มถ้ายังไม่ได้ตั้งค่า
 ===================================================== */
 
-async function getInventoryRows() {
-  return readRows("INVENTORY_MASTER");
+let doc = null;
+
+function getDoc() {
+  if (doc) return doc;
+  const credentials = getServiceAccountCredentials();
+  const serviceAccountAuth = new JWT({
+    email: credentials.client_email,
+    key: credentials.private_key,
+    scopes: credentials.scopes
+  });
+  doc = new GoogleSpreadsheet(getSpreadsheetId(), serviceAccountAuth);
+  return doc;
 }
 
-function toInventoryResult(row) {
-  return {
-    CODE: row.CODE || "",
-    NAME: row.NAME || "",
-    UNIT: row.UNIT || "",
-    REQUIRED: Number(row.REQUIRED || 0)
-  };
+/* =====================================================
+   GET SHEET
+===================================================== */
+
+async function getInventorySheet() {
+
+  const doc = getDoc();
+
+  await doc.loadInfo();
+
+  const sheet = doc.sheetsByTitle["INVENTORY_MASTER"];
+
+  if (!sheet) {
+    throw new Error("Sheet INVENTORY_MASTER not found");
+  }
+
+  return sheet;
 }
 
 /* =====================================================
@@ -47,11 +69,18 @@ router.get("/", async (req, res) => {
 
     console.log("📦 LOAD INVENTORY MASTER");
 
-    const rows = await getInventoryRows();
+    const sheet = await getInventorySheet();
+
+    const rows = await sheet.getRows();
 
     console.log("ROWS =", rows.length);
 
-    const result = rows.map(toInventoryResult);
+    const result = rows.map(row => ({
+      CODE: row.get("CODE") || "",
+      NAME: row.get("NAME") || "",
+      UNIT: row.get("UNIT") || "",
+      REQUIRED: Number(row.get("REQUIRED") || 0)
+    }));
 
     res.json(result);
 
@@ -93,12 +122,14 @@ router.get("/:code", async (req, res) => {
       });
     }
 
-    const rows = await getInventoryRows();
+    const sheet = await getInventorySheet();
+
+    const rows = await sheet.getRows();
 
     const row = rows.find(r => {
 
       const rowCode = String(
-        r.CODE || ""
+        r.get("CODE") || ""
       ).trim();
 
       return rowCode === code;
@@ -112,7 +143,14 @@ router.get("/:code", async (req, res) => {
       });
     }
 
-    const result = toInventoryResult(row);
+    const result = {
+      CODE: row.get("CODE") || "",
+      NAME: row.get("NAME") || "",
+      UNIT: row.get("UNIT") || "",
+      REQUIRED: Number(
+        row.get("REQUIRED") || 0
+      )
+    };
 
     console.log(
       "✅ INVENTORY FOUND:",
@@ -175,10 +213,12 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const rows = await getInventoryRows();
+    const sheet = await getInventorySheet();
+
+    const rows = await sheet.getRows();
 
     const exists = rows.some(row =>
-      String(row.CODE || "")
+      String(row.get("CODE") || "")
         .trim()
         .toUpperCase() === code.toUpperCase()
     );
@@ -198,7 +238,7 @@ router.post("/", async (req, res) => {
       });
     }
 
-    await appendRow("INVENTORY_MASTER", {
+    await sheet.addRow({
       CODE: sanitizeCellValue(code),
       NAME: sanitizeCellValue(name),
       UNIT: sanitizeCellValue(unit),
@@ -262,10 +302,12 @@ router.put("/:code", async (req, res) => {
       });
     }
 
-    const rows = await getInventoryRows();
+    const sheet = await getInventorySheet();
+
+    const rows = await sheet.getRows();
 
     const row = rows.find(r =>
-      String(r.CODE || "")
+      String(r.get("CODE") || "")
         .trim() === code
     );
 
@@ -275,6 +317,20 @@ router.put("/:code", async (req, res) => {
         ok: false,
         message: `ไม่พบรหัส ${code}`
       });
+    }
+
+    if (NAME !== undefined) {
+      row.set(
+        "NAME",
+        sanitizeCellValue(String(NAME).trim())
+      );
+    }
+
+    if (UNIT !== undefined) {
+      row.set(
+        "UNIT",
+        sanitizeCellValue(String(UNIT).trim())
+      );
     }
 
     if (
@@ -287,13 +343,14 @@ router.put("/:code", async (req, res) => {
       });
     }
 
-    const changes = {};
-    if (NAME !== undefined) changes.NAME = sanitizeCellValue(String(NAME).trim());
-    if (UNIT !== undefined) changes.UNIT = sanitizeCellValue(String(UNIT).trim());
-    if (REQUIRED !== undefined) changes.REQUIRED = Number(REQUIRED || 0);
+    if (REQUIRED !== undefined) {
+      row.set(
+        "REQUIRED",
+        Number(REQUIRED || 0)
+      );
+    }
 
-    await updateRow("INVENTORY_MASTER", "CODE", code, changes);
-    const updatedRow = { ...row, ...changes };
+    await row.save();
 
     console.log(
       "✅ INVENTORY UPDATED:",
@@ -304,10 +361,12 @@ router.put("/:code", async (req, res) => {
       ok: true,
       message: "แก้ไขข้อมูลสำเร็จ",
       data: {
-        CODE: updatedRow.CODE || "",
-        NAME: updatedRow.NAME || "",
-        UNIT: updatedRow.UNIT || "",
-        REQUIRED: Number(updatedRow.REQUIRED || 0)
+        CODE: row.get("CODE") || "",
+        NAME: row.get("NAME") || "",
+        UNIT: row.get("UNIT") || "",
+        REQUIRED: Number(
+          row.get("REQUIRED") || 0
+        )
       }
     });
 
@@ -346,10 +405,12 @@ router.delete("/:code", requireAdmin, async (req, res) => {
       });
     }
 
-    const rows = await getInventoryRows();
+    const sheet = await getInventorySheet();
+
+    const rows = await sheet.getRows();
 
     const row = rows.find(r =>
-      String(r.CODE || "")
+      String(r.get("CODE") || "")
         .trim() === code
     );
 
@@ -361,7 +422,7 @@ router.delete("/:code", requireAdmin, async (req, res) => {
       });
     }
 
-    await deleteRow("INVENTORY_MASTER", "CODE", code);
+    await row.delete();
 
     console.log(
       "🗑️ INVENTORY DELETED:",

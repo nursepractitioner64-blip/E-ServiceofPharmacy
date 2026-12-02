@@ -31,6 +31,23 @@ async function api(path, options = {}) {
   return data;
 }
 
+// Elements that may be absent in a given view version must not crash the module.
+function setText(id, text) { const el = $(id); if (el) el.textContent = text; }
+
+// Disable a button while a request runs (prevents double submit = duplicate rows).
+async function withBusy(buttonId, task) {
+  const button = $(buttonId);
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try { return await task(); }
+  finally { if (button) button.disabled = false; }
+}
+
+function safeLink(value) {
+  const text = String(value ?? "").trim();
+  return /^https?:\/\//i.test(text) ? text : "";
+}
+
 function setMessage(id, message, type = "error") {
   const el = $(id);
   if (!el) return;
@@ -56,13 +73,10 @@ async function loadContext() {
   currentUser = me.user || {};
   currentBranchId = branches.currentBranchId || "";
   const branch = (branches.data || []).find(x => String(x.branchId) === String(currentBranchId));
-  currentBranchName = branch?.name || (currentBranchId === "ALL" ? "ทุกสาขา" : "");
-  $("eqCurrentBranch").textContent = currentBranchName ? `${currentBranchName} (${currentBranchId})` : "กรุณาเลือกสาขาปฏิบัติงาน";
+  currentBranchName = branch?.name || "";
+  // The header no longer has a branch pill / scanner (removed 15-11-2026); write only if present.
+  setText("eqCurrentBranch", currentBranchName ? `${currentBranchName} (${currentBranchId})` : "กรุณาเลือกสาขาปฏิบัติงาน");
   document.querySelectorAll(".eq-admin-only").forEach(el => { el.hidden = currentUser.role !== "ADMIN"; });
-  if (!currentBranchId || currentBranchId === "ALL") {
-    $("eqScanMessage").textContent = "กรุณาเลือกสาขาปฏิบัติงานก่อนใช้งาน Equipment";
-    $("eqStartScanner").disabled = true;
-  }
 }
 
 async function loadMasters() {
@@ -88,15 +102,21 @@ function renderMasterList() {
   const body = $("eqMastersBody");
   if (!body) return;
   if (!masters.length) {
-    body.innerHTML = `<tr><td colspan="5" class="eq-empty">ยังไม่มี Equipment Master</td></tr>`;
+    body.innerHTML = `<tr><td colspan="6" class="eq-empty">ยังไม่มี Equipment Master — เพิ่มประเภทอุปกรณ์ด้านบนก่อน</td></tr>`;
     return;
   }
-  body.innerHTML = masters.map(m=>`<tr>
+  body.innerHTML = masters.map(m=>{
+    const count=Number(m.checklistItemCount||0);
+    const checklistCell=count
+      ? `${count} ข้อ <small class="eq-muted">(v${esc(m.checklistVersion)})</small>`
+      : `<span class="eq-status fail">ยังไม่มีรายการตรวจ</span>`;
+    return `<tr>
     <td><strong>${esc(m.masterCode)}</strong></td><td>${esc(m.equipmentName)}</td>
-    <td>${esc(cycleLabel(m))}</td><td>${m.status==="ACTIVE"?"ใช้งาน":"ปิดใช้งาน"}</td>
-    <td><button class="eq-btn eq-btn-light eq-btn-sm" data-edit-master="${esc(m.masterCode)}">แก้ไข</button>
-    <button class="eq-btn eq-btn-light eq-btn-sm" data-edit-checklist="${esc(m.masterCode)}">Checklist</button></td>
-  </tr>`).join("");
+    <td>${esc(cycleLabel(m))}</td><td>${checklistCell}</td><td>${m.status==="ACTIVE"?"ใช้งาน":"ปิดใช้งาน"}</td>
+    <td><button class="eq-btn eq-btn-primary eq-btn-sm" data-edit-checklist="${esc(m.masterCode)}"><i class="fa-solid fa-list-check"></i> แก้ไขรายการตรวจ</button>
+    <button class="eq-btn eq-btn-light eq-btn-sm" data-edit-master="${esc(m.masterCode)}"><i class="fa-solid fa-pen"></i> ข้อมูลอุปกรณ์</button></td>
+  </tr>`;
+  }).join("");
 }
 
 function cycleLabel(m) {
@@ -108,6 +128,7 @@ function resetMasterForm() {
   $("eqMasterForm").reset();
   $("eqMasterCode").disabled = false;
   $("eqMasterInterval").value = 1;
+  if ($("eqMasterStatusField")) $("eqMasterStatusField").hidden = true;
   $("eqSaveMaster").innerHTML = `<i class="fa-solid fa-plus"></i> เพิ่ม Master`;
   isEditingMaster = false;
   setMessage("eqMasterMessage","");
@@ -121,13 +142,17 @@ async function saveMaster(event) {
     description:$("eqMasterDescription").value.trim(),inspectionCycle:$("eqMasterCycle").value,
     cycleInterval:Number($("eqMasterInterval").value || 1),cycleUnit:$("eqMasterCycleUnit").value
   };
-  try {
-    if (isEditingMaster) await api(`/master/${encodeURIComponent(code)}`,{method:"PUT",body:JSON.stringify(body)});
-    else await api("/master",{method:"POST",body:JSON.stringify(body)});
-    setMessage("eqMasterMessage",isEditingMaster?"แก้ไข Master สำเร็จ":"เพิ่ม Master สำเร็จ","success");
-    resetMasterForm();
-    await loadMasters();
-  } catch (error) { setMessage("eqMasterMessage",error.message); }
+  if (isEditingMaster && $("eqMasterStatus")) body.status = $("eqMasterStatus").value;
+  await withBusy("eqSaveMaster", async () => {
+    try {
+      const editing = isEditingMaster;
+      if (editing) await api(`/master/${encodeURIComponent(code)}`,{method:"PUT",body:JSON.stringify(body)});
+      else await api("/master",{method:"POST",body:JSON.stringify(body)});
+      resetMasterForm();
+      setMessage("eqMasterMessage",editing?"แก้ไข Master สำเร็จ":"เพิ่ม Master สำเร็จ","success");
+      await loadMasters();
+    } catch (error) { setMessage("eqMasterMessage",error.message); }
+  });
 }
 
 function editMaster(code) {
@@ -137,9 +162,34 @@ function editMaster(code) {
   $("eqMasterName").value=m.equipmentName;$("eqMasterCategory").value=m.category;
   $("eqMasterDescription").value=m.description;$("eqMasterCycle").value=m.inspectionCycle;
   $("eqMasterInterval").value=m.cycleInterval;$("eqMasterCycleUnit").value=m.cycleUnit;
+  if($("eqMasterStatus")){$("eqMasterStatus").value=m.status==="INACTIVE"?"INACTIVE":"ACTIVE";$("eqMasterStatusField").hidden=false;}
   $("eqSaveMaster").innerHTML=`<i class="fa-solid fa-floppy-disk"></i> บันทึกการแก้ไข`;
   isEditingMaster=true;
   $("eqMasterForm").scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+const INPUT_TYPE_LABELS = {PASS_FAIL:"ผ่าน / ไม่ผ่าน",YES_NO:"ใช่ / ไม่ใช่",NUMBER:"ตัวเลข (มีเกณฑ์ต่ำสุด/สูงสุด)",SELECT:"เลือกจากตัวเลือก",TEXT:"ข้อความ (บันทึกอย่างเดียว)",PHOTO:"ลิงก์รูปภาพ (บันทึกอย่างเดียว)"};
+
+// Show only the settings that apply to the chosen answer type.
+function syncChecklistRow(row) {
+  const type=row.querySelector(".eq-ci-type").value;
+  row.querySelectorAll("[data-ci-for]").forEach(field=>{ field.hidden=!field.dataset.ciFor.split(" ").includes(type); });
+  const affects=row.querySelector(".eq-ci-affects");
+  const infoOnly=["TEXT","PHOTO"].includes(type);
+  // Switching back from an info-only type re-enables judging by default.
+  if(!infoOnly && affects.disabled) affects.checked=true;
+  affects.disabled=infoOnly;
+  if(infoOnly)affects.checked=false;
+}
+
+function renumberChecklistRows() {
+  const rows=[...$("eqChecklistItems").querySelectorAll(".eq-checklist-editor-row")];
+  rows.forEach((row,index)=>{
+    const no=row.querySelector(".eq-ci-number");
+    if(no)no.textContent=`ข้อ ${index+1}`;
+    row.querySelector(".eq-ci-up").disabled=index===0;
+    row.querySelector(".eq-ci-down").disabled=index===rows.length-1;
+  });
 }
 
 function addChecklistRow(item = {}) {
@@ -147,36 +197,67 @@ function addChecklistRow(item = {}) {
   const row = document.createElement("div");
   row.className = "eq-checklist-editor-row";
   row.innerHTML = `
+    <div class="eq-ci-toolbar">
+      <strong class="eq-ci-number">ข้อ</strong>
+      <span class="eq-ci-actions">
+        <button type="button" class="eq-btn eq-btn-light eq-btn-sm eq-ci-up" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น">↑</button>
+        <button type="button" class="eq-btn eq-btn-light eq-btn-sm eq-ci-down" title="เลื่อนลง" aria-label="เลื่อนลง">↓</button>
+        <button type="button" class="eq-btn eq-btn-light eq-btn-sm eq-remove-checklist"><i class="fa-solid fa-trash"></i> ลบข้อนี้</button>
+      </span>
+    </div>
     <div class="eq-form-grid">
-      <div class="eq-form-field eq-field-wide"><label>รายการตรวจสอบ *</label><input class="eq-ci-label" maxlength="250" value="${esc(item.itemLabel||"")}" placeholder="เช่น สายไฟและปลั๊กสมบูรณ์"></div>
+      <div class="eq-form-field eq-field-wide"><label>สิ่งที่ต้องตรวจ *</label><input class="eq-ci-label" maxlength="250" value="${esc(item.itemLabel||"")}" placeholder="เช่น สายไฟและปลั๊กสมบูรณ์"></div>
       <div class="eq-form-field"><label>รูปแบบคำตอบ</label><select class="eq-ci-type">
-        ${["PASS_FAIL","YES_NO","NUMBER","SELECT","TEXT","PHOTO"].map(t=>`<option value="${t}" ${item.inputType===t?"selected":""}>${({PASS_FAIL:"ผ่าน / ไม่ผ่าน",YES_NO:"ใช่ / ไม่ใช่",NUMBER:"ตัวเลข",SELECT:"เลือกตัวเลือก",TEXT:"ข้อความ",PHOTO:"ลิงก์รูปภาพ"}[t])}</option>`).join("")}
+        ${Object.keys(INPUT_TYPE_LABELS).map(t=>`<option value="${t}" ${item.inputType===t?"selected":""}>${INPUT_TYPE_LABELS[t]}</option>`).join("")}
       </select></div>
-      <div class="eq-form-field"><label>ตัวเลือก (คั่นด้วย , สำหรับ SELECT)</label><input class="eq-ci-options" value="${esc((item.options||[]).join(","))}" placeholder="ปกติ,ชำรุด,ไม่พบ"></div>
-      <div class="eq-form-field"><label>ค่าต่ำสุด (NUMBER)</label><input class="eq-ci-min" type="number" step="any" value="${esc(item.passCondition?.min??"")}"></div>
-      <div class="eq-form-field"><label>ค่าสูงสุด (NUMBER)</label><input class="eq-ci-max" type="number" step="any" value="${esc(item.passCondition?.max??"")}"></div>
-      <div class="eq-form-field"><label>ค่าที่ถือว่าผ่าน (SELECT, คั่นด้วย ,)</label><input class="eq-ci-pass" value="${esc((item.passCondition?.passValues||[]).join(","))}" placeholder="ปกติ,พร้อมใช้งาน"></div>
-      <div class="eq-form-field eq-check-options">
+      <div class="eq-form-field" data-ci-for="SELECT"><label>ตัวเลือก (คั่นด้วย ,)</label><input class="eq-ci-options" value="${esc((item.options||[]).join(","))}" placeholder="ปกติ,ชำรุด,ไม่พบ"></div>
+      <div class="eq-form-field" data-ci-for="SELECT"><label>ตัวเลือกที่ถือว่าผ่าน (คั่นด้วย ,)</label><input class="eq-ci-pass" value="${esc((item.passCondition?.passValues||[]).join(","))}" placeholder="ปกติ"></div>
+      <div class="eq-form-field" data-ci-for="NUMBER"><label>ค่าต่ำสุดที่ผ่าน</label><input class="eq-ci-min" type="number" step="any" value="${esc(item.passCondition?.min??"")}" placeholder="เว้นว่างได้"></div>
+      <div class="eq-form-field" data-ci-for="NUMBER"><label>ค่าสูงสุดที่ผ่าน</label><input class="eq-ci-max" type="number" step="any" value="${esc(item.passCondition?.max??"")}" placeholder="เว้นว่างได้"></div>
+      <div class="eq-form-field eq-check-options eq-field-wide">
         <label><input type="checkbox" class="eq-ci-required" ${item.required===false?"":"checked"}> บังคับตอบ</label>
         <label><input type="checkbox" class="eq-ci-affects" ${item.affectsResult===false?"":"checked"}> ใช้ตัดสินผลผ่าน/ไม่ผ่าน</label>
       </div>
-    </div>
-    <button type="button" class="eq-btn eq-btn-light eq-btn-sm eq-remove-checklist"><i class="fa-solid fa-trash"></i> ลบรายการนี้</button>`;
-  row.querySelector(".eq-remove-checklist").addEventListener("click",()=>row.remove());
+    </div>`;
+  row.querySelector(".eq-ci-type").addEventListener("change",()=>syncChecklistRow(row));
+  row.querySelector(".eq-remove-checklist").addEventListener("click",()=>{row.remove();renumberChecklistRows();});
+  row.querySelector(".eq-ci-up").addEventListener("click",()=>{if(row.previousElementSibling){container.insertBefore(row,row.previousElementSibling);renumberChecklistRows();}});
+  row.querySelector(".eq-ci-down").addEventListener("click",()=>{if(row.nextElementSibling){container.insertBefore(row.nextElementSibling,row);renumberChecklistRows();}});
   container.appendChild(row);
+  syncChecklistRow(row);
+  renumberChecklistRows();
+  return row;
 }
 
 async function editChecklist(code) {
   try {
     const result = await api(`/master/${encodeURIComponent(code)}/checklist`);
     selectedChecklistMaster=code;
-    $("eqChecklistTitle").textContent=`Checklist Master: ${code} (เวอร์ชันปัจจุบัน ${result.data.version})`;
+    const master=masters.find(m=>m.masterCode===code);
+    const items=result.data.items||[];
+    $("eqChecklistTitle").textContent=`รายการตรวจของ ${code}${master?` — ${master.equipmentName}`:""}`;
+    setText("eqChecklistVersion", items.length ? `เวอร์ชันที่ใช้อยู่: v${result.data.version} · ${items.length} ข้อ` : "ยังไม่มีรายการตรวจ — อุปกรณ์ประเภทนี้จะยังสแกนตรวจไม่ได้");
+    setMessage("eqChecklistMessage","");
     $("eqChecklistItems").innerHTML="";
-    (result.data.items||[]).forEach(item=>addChecklistRow(item));
-    if (!(result.data.items||[]).length) addChecklistRow();
+    items.forEach(item=>addChecklistRow(item));
+    if (!items.length) addChecklistRow();
     $("eqChecklistEditor").hidden=false;
     $("eqChecklistEditor").scrollIntoView({behavior:"smooth",block:"start"});
-  } catch(error) { setMessage("eqChecklistMessage",error.message); }
+  } catch(error) { setMessage("eqMasterMessage",error.message); }
+}
+
+// Admin shortcut from the branch asset list: open the Master tab on that type's checklist.
+async function openChecklistFromAsset(code) {
+  if (currentUser?.role !== "ADMIN") return;
+  showTab("master");
+  if (!masters.length) await loadMasters();
+  await editChecklist(code);
+}
+
+function closeChecklistEditor() {
+  $("eqChecklistEditor").hidden=true;
+  $("eqChecklistItems").innerHTML="";
+  selectedChecklistMaster="";
 }
 
 function collectChecklist() {
@@ -198,12 +279,15 @@ function collectChecklist() {
 }
 
 async function saveChecklist() {
-  try {
-    const items=collectChecklist();
-    const result=await api(`/master/${encodeURIComponent(selectedChecklistMaster)}/checklist`,{method:"PUT",body:JSON.stringify({items})});
-    setMessage("eqChecklistMessage",`บันทึก Checklist เวอร์ชัน ${result.data.version} สำเร็จ`,"success");
-    await editChecklist(selectedChecklistMaster);
-  } catch(error){setMessage("eqChecklistMessage",error.message);}
+  await withBusy("eqSaveChecklist", async () => {
+    try {
+      const items=collectChecklist();
+      const result=await api(`/master/${encodeURIComponent(selectedChecklistMaster)}/checklist`,{method:"PUT",body:JSON.stringify({items})});
+      await editChecklist(selectedChecklistMaster);
+      setMessage("eqChecklistMessage",`บันทึกรายการตรวจเวอร์ชัน v${result.data.version} สำเร็จ — การตรวจครั้งถัดไปจะใช้รายการนี้`,"success");
+      loadMasters();
+    } catch(error){setMessage("eqChecklistMessage",error.message);}
+  });
 }
 
 async function loadAssets() {
@@ -212,7 +296,8 @@ async function loadAssets() {
     return;
   }
   try {
-    const result=await api("/branch-assets");
+    const includeInactive=$("eqShowInactive")?.checked?"?includeInactive=1":"";
+    const result=await api(`/branch-assets${includeInactive}`);
     assets=result.data||[];
     renderAssets();
     fillMasterSelect();
@@ -225,14 +310,15 @@ function renderAssets() {
   if(!assets.length){body.innerHTML=`<tr><td colspan="7" class="eq-empty">ยังไม่มีอุปกรณ์ในสาขานี้</td></tr>`;return;}
   body.innerHTML=assets.map(a=>`<tr>
     <td><strong>${esc(a.masterCode)}</strong></td><td>${esc(a.master?.equipmentName||"")}</td><td>${esc(a.assetCode)}</td>
-    <td>${esc([a.brand,a.model].filter(Boolean).join(" / ")||"-")}</td><td>${esc(a.serialNumber||"-")}</td><td>${esc(a.location||"-")}</td>
-    <td><button type="button" class="eq-btn eq-btn-light eq-btn-sm" data-show-qr="${esc(a.equipmentId)}"><i class="fa-solid fa-qrcode"></i> QR</button>
-    <button type="button" class="eq-btn eq-btn-light eq-btn-sm" data-edit-asset="${esc(a.equipmentId)}">แก้ไข</button></td>
+    <td>${esc([a.brand,a.model].filter(Boolean).join(" / ")||"-")}</td><td>${esc(a.serialNumber||"-")}</td><td>${esc(a.location||"-")}${a.status==="INACTIVE"?' <span class="eq-status none">ปิดใช้งาน</span>':""}</td>
+    <td>${a.status==="INACTIVE"?"":`<button type="button" class="eq-btn eq-btn-light eq-btn-sm" data-show-qr="${esc(a.equipmentId)}"><i class="fa-solid fa-qrcode"></i> QR</button>`}
+    <button type="button" class="eq-btn eq-btn-light eq-btn-sm" data-edit-asset="${esc(a.equipmentId)}">แก้ไข</button>
+    ${currentUser?.role==="ADMIN"?`<button type="button" class="eq-btn eq-btn-light eq-btn-sm" data-asset-checklist="${esc(a.masterCode)}" title="แก้ไขรายการตรวจของอุปกรณ์ประเภทนี้"><i class="fa-solid fa-list-check"></i> รายการตรวจ</button>`:""}</td>
   </tr>`).join("");
 }
 
 function resetAssetForm() {
-  $("eqAssetForm").reset();$("eqAssetId").value="";$("eqSaveAsset").innerHTML=`<i class="fa-solid fa-plus"></i> ลงทะเบียนอุปกรณ์`;setMessage("eqAssetMessage","");
+  $("eqAssetForm").reset();$("eqAssetId").value="";if($("eqAssetStatusField"))$("eqAssetStatusField").hidden=true;$("eqSaveAsset").innerHTML=`<i class="fa-solid fa-plus"></i> ลงทะเบียนอุปกรณ์`;setMessage("eqAssetMessage","");
 }
 async function saveAsset(event) {
   event.preventDefault();
@@ -242,25 +328,30 @@ async function saveAsset(event) {
     model:$("eqModel").value.trim(),serialNumber:$("eqSerial").value.trim(),location:$("eqLocation").value.trim(),
     installDate:$("eqInstallDate").value,photoUrl:$("eqPhotoUrl").value.trim()
   };
-  try {
-    if(id) await api(`/branch-assets/${encodeURIComponent(id)}`,{method:"PUT",body:JSON.stringify(body)});
-    else await api("/branch-assets",{method:"POST",body:JSON.stringify(body)});
-    setMessage("eqAssetMessage",id?"แก้ไขข้อมูลอุปกรณ์สำเร็จ":"ลงทะเบียนอุปกรณ์และสร้าง QR สำเร็จ","success");
-    resetAssetForm();await loadAssets();
-  } catch(error){setMessage("eqAssetMessage",error.message);}
+  if(id && $("eqAssetStatus")) body.status=$("eqAssetStatus").value;
+  await withBusy("eqSaveAsset", async () => {
+    try {
+      if(id) await api(`/branch-assets/${encodeURIComponent(id)}`,{method:"PUT",body:JSON.stringify(body)});
+      else await api("/branch-assets",{method:"POST",body:JSON.stringify(body)});
+      resetAssetForm();
+      setMessage("eqAssetMessage",id?"แก้ไขข้อมูลอุปกรณ์สำเร็จ":"ลงทะเบียนอุปกรณ์และสร้าง QR สำเร็จ","success");
+      await loadAssets();
+    } catch(error){setMessage("eqAssetMessage",error.message);}
+  });
 }
 function editAsset(id) {
   const a=assets.find(x=>x.equipmentId===id);if(!a)return;
   $("eqAssetId").value=a.equipmentId;$("eqAssetMaster").value=a.masterCode;$("eqAssetCode").value=a.assetCode;
   $("eqBrand").value=a.brand;$("eqModel").value=a.model;$("eqSerial").value=a.serialNumber;
   $("eqLocation").value=a.location;$("eqInstallDate").value=a.installDate;$("eqPhotoUrl").value=a.photoUrl;
+  if($("eqAssetStatus")){$("eqAssetStatus").value=a.status==="INACTIVE"?"INACTIVE":"ACTIVE";$("eqAssetStatusField").hidden=false;}
   $("eqSaveAsset").innerHTML=`<i class="fa-solid fa-floppy-disk"></i> บันทึกการแก้ไข`;
   $("eqAssetForm").scrollIntoView({behavior:"smooth",block:"start"});
 }
 function openModal(title, html) {
   $("eqModalTitle").textContent=title;$("eqModalBody").innerHTML=html;$("eqModal").hidden=false;document.body.style.overflow="hidden";
 }
-function closeModal() {$("eqModal").hidden=true;document.body.style.overflow="";}
+function closeModal() {const modal=$("eqModal");if(modal)modal.hidden=true;document.body.style.overflow="";}
 function showQr(id) {
   const a=assets.find(x=>x.equipmentId===id);if(!a)return;
   openModal("QR Code ประจำเครื่อง",`<div class="eq-qr-print"><div class="eq-qr-box" id="eqQrCanvas"></div><div class="eq-qr-meta"><h4>${esc(a.master?.equipmentName||a.masterCode)}</h4><p>CODE: ${esc(a.masterCode)}</p><p>รหัสเครื่อง: ${esc(a.assetCode)}</p><p>ยี่ห้อ / รุ่น: ${esc([a.brand,a.model].filter(Boolean).join(" / ")||"-")}</p><p>Serial: ${esc(a.serialNumber||"-")}</p><p>สาขา: ${esc(currentBranchName)}</p><p class="eq-qr-value">${esc(a.qrValue)}</p></div></div><div class="eq-form-actions"><button class="eq-btn eq-btn-primary" id="eqPrintQr" type="button"><i class="fa-solid fa-print"></i> พิมพ์ QR</button></div>`);
@@ -282,7 +373,7 @@ function renderChecklistForm(device) {
     else if(item.inputType==="YES_NO") input=`<select data-answer ${required}><option value="">เลือกคำตอบ</option><option value="YES">ใช่</option><option value="NO">ไม่ใช่</option></select>`;
     else if(item.inputType==="NUMBER") input=`<input data-answer type="number" step="any" ${required} placeholder="ระบุตัวเลข">`;
     else if(item.inputType==="SELECT") input=`<select data-answer ${required}><option value="">เลือกคำตอบ</option>${(item.options||[]).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join("")}</select>`;
-    else if(item.inputType==="PHOTO") input=`<input data-answer type="url" placeholder="วางลิงก์รูปภาพ">`;
+    else if(item.inputType==="PHOTO") input=`<input data-answer type="url" ${required} pattern="https?://.+" placeholder="วางลิงก์รูปภาพ (https://...)">`;
     else input=`<input data-answer type="text" ${required} maxlength="1000" placeholder="กรอกคำตอบ">`;
     return `<div class="eq-check-item" data-check-item="${esc(item.checklistItemId)}" data-index="${index}">
       <label>${index+1}. ${esc(item.itemLabel)} ${item.required?'<span style="color:#dc2626">*</span>':''}</label>
@@ -352,7 +443,7 @@ async function saveInspection(event) {
   });
   const button=$("eqSaveInspection");button.disabled=true;
   try {
-    const result=await api("/inspections",{method:"POST",body:JSON.stringify({equipmentId:activeDevice.equipmentId,answers,remark:$("eqInspectionRemark").value})});
+    const result=await api("/inspections",{method:"POST",body:JSON.stringify({equipmentId:activeDevice.equipmentId,checklistVersion:activeDevice.checklist.version,answers,remark:$("eqInspectionRemark").value})});
     const d=result.data;
     $("eqCheckCard").hidden=true;
     $("eqResultCard").hidden=false;
@@ -447,9 +538,13 @@ async function showInspection(id) {
   try {
     const result=await api(`/inspections/${encodeURIComponent(id)}`);
     const d=result.data;
-    const items=d.items.map((item,i)=>`<tr><td>${i+1}. ${esc(item.label)}</td><td>${esc(item.answer||"-")}</td><td>${statusBadge(item.result)}</td><td>${esc(item.remark||"-")}</td></tr>`).join("");
+    const answerCell=item=>{
+      const link=item.inputType==="PHOTO"?safeLink(item.photoUrl||item.answer):"";
+      return link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">เปิดรูปภาพ</a>`:esc(item.answer||"-");
+    };
+    const items=d.items.map((item,i)=>`<tr><td>${i+1}. ${esc(item.label)}</td><td>${answerCell(item)}</td><td>${statusBadge(item.result)}</td><td>${esc(item.remark||"-")}</td></tr>`).join("");
     openModal("รายละเอียด Checklist",`<div class="eq-modal-info">
-      <div><small>Master CODE</small><strong>${esc(d.masterCode)}</strong></div><div><small>รหัสเครื่อง</small><strong>${esc(d.equipmentId)}</strong></div>
+      <div><small>Master CODE</small><strong>${esc(d.masterCode)}</strong></div><div><small>รหัสเครื่อง</small><strong>${esc(d.assetCode||d.equipmentId)}</strong></div>
       <div><small>วันที่ / เวลา</small><strong>${esc(d.date)} ${esc(d.time)}</strong></div><div><small>ผู้ตรวจ</small><strong>${esc(d.inspectorName)}</strong></div>
       <div><small>ผลรวม</small><strong>${statusBadge(d.status)}</strong></div><div><small>หมายเหตุ</small><strong>${esc(d.remark||"-")}</strong></div>
       </div><div class="eq-table-wrap"><table class="eq-check-detail"><thead><tr><th>รายการตรวจ</th><th>คำตอบ</th><th>ผล</th><th>หมายเหตุ</th></tr></thead><tbody>${items}</tbody></table></div>`);
@@ -468,9 +563,11 @@ function bindEvents() {
   $("eqReloadMasters").addEventListener("click",loadMasters);
   $("eqAddChecklistItem").addEventListener("click",()=>addChecklistRow());
   $("eqSaveChecklist").addEventListener("click",saveChecklist);
+  $("eqCloseChecklist")?.addEventListener("click",closeChecklistEditor);
   $("eqAssetForm").addEventListener("submit",saveAsset);
   $("eqResetAsset").addEventListener("click",resetAssetForm);
   $("eqReloadAssets").addEventListener("click",loadAssets);
+  $("eqShowInactive")?.addEventListener("change",loadAssets);
   $("eqInspectionForm").addEventListener("submit",saveInspection);
   $("eqCancelInspection").addEventListener("click",()=>{activeDevice=null;$("eqCheckCard").hidden=true;scanLocked=false;showTab("assets");document.querySelectorAll('[data-eq-panel="scan"]').forEach(panel=>{panel.classList.remove("active");panel.hidden=true;});});
   window.addEventListener("equipment:qr-scanned", handleExternalEquipmentQr);
@@ -478,11 +575,12 @@ function bindEvents() {
   document.addEventListener("click",handleDelegatedClick);
 }
 async function handleDelegatedClick(event) {
-  const target=event.target.closest("[data-edit-master],[data-edit-checklist],[data-edit-asset],[data-show-qr],[data-day-detail],[data-recorder-day],[data-open-inspection],[data-eq-close]");
+  const target=event.target.closest("[data-edit-master],[data-edit-checklist],[data-asset-checklist],[data-edit-asset],[data-show-qr],[data-day-detail],[data-recorder-day],[data-open-inspection],[data-eq-close]");
   if(!target)return;
   if(target.hasAttribute("data-eq-close")){closeModal();return;}
   if(target.dataset.editMaster){editMaster(target.dataset.editMaster);return;}
   if(target.dataset.editChecklist){await editChecklist(target.dataset.editChecklist);return;}
+  if(target.dataset.assetChecklist){await openChecklistFromAsset(target.dataset.assetChecklist);return;}
   if(target.dataset.editAsset){editAsset(target.dataset.editAsset);return;}
   if(target.dataset.showQr){showQr(target.dataset.showQr);return;}
   if(target.dataset.dayDetail){await showDayDetails(target.dataset.dayDetail,Number(target.dataset.day));return;}
@@ -493,13 +591,12 @@ async function handleDelegatedClick(event) {
 export async function init() {
   bindEvents();
   initReportFilters();
-  showTab("assets");
   document.querySelectorAll('[data-eq-panel="scan"]').forEach(panel => { panel.hidden = true; panel.classList.remove("active"); });
   try {
     await loadContext();
     await loadMasters();
     if (currentBranchId && currentBranchId !== "ALL") {
-      await loadAssets();
+      showTab("assets");
       await loadReport();
     } else {
       $("eqAssetsBody").innerHTML=`<tr><td colspan="7" class="eq-empty">กรุณาเลือกสาขาปฏิบัติงานก่อน</td></tr>`;
@@ -511,10 +608,15 @@ export async function init() {
     }
   } catch(error) {
     console.error("EQUIPMENT INIT ERROR:",error);
+    setMessage("eqAssetMessage",`โหลดหน้า Equipment ไม่สำเร็จ: ${error.message}`);
   }
 }
 export async function destroy() {
   document.removeEventListener("click",handleDelegatedClick);
   window.removeEventListener("equipment:qr-scanned", handleExternalEquipmentQr);
+  // The hook drives this page's DOM; leaving it after navigation would act on a missing view.
+  if (window.openEquipmentInspectionByQr === openInspectionByQr) delete window.openEquipmentInspectionByQr;
+  if (successResetTimer) { clearTimeout(successResetTimer); successResetTimer = null; }
+  closeModal();
   await stopScanner();
 }

@@ -66,3 +66,31 @@ window.dispatchEvent(new CustomEvent("equipment:qr-scanned", {
 ```
 
 The Equipment module resolves the QR against the active branch and then displays the inspection checklist. On successful save, the success result is shown briefly and the page returns to the Equipment menu; no camera is started here. If saving fails, the checklist remains open for correction/retry.
+
+## Review 2026-12-02 (V6.2)
+
+Fixed:
+- **Page crashed on load** — `loadContext()` wrote to `#eqCurrentBranch`, `#eqScanMessage`, `#eqStartScanner`, which were removed from the view on 15-11-2026. Master, asset list and report never loaded, the Admin "Equipment Master" tab stayed hidden and the Master dropdown was empty (no device could be registered).
+- The success card ("บันทึกผลสำเร็จ ✓") was visible before saving because `.eq-result-card{display:flex}` overrode the `hidden` attribute.
+- A `NUMBER` item marked "does not affect the result" without min/max made every inspection of that device fail with HTTP 500.
+- Checklist editor validation: `SELECT` needs options and its pass values must be among them; `NUMBER` min/max must be numbers with min ≤ max.
+- Required `PHOTO` items are enforced; photo links must be `http(s)` (asset and checklist).
+- Validation errors return 400/409 instead of 500.
+- Inspection save checks the checklist version the form was built from (409 `CHECKLIST_CHANGED` if an Admin published a new version meanwhile) and that the Master is still active.
+- Detail rows are written before the inspection header, so a failed save never leaves a header without details.
+- Master/asset `STATUS` must be `ACTIVE`/`INACTIVE`; `CYCLE_INTERVAL` 1–365; `CYCLE_UNIT` DAY/WEEK/MONTH; asset code cannot be blanked.
+- Monthly report and day details count a device only from its registration date (`CREATED_AT`) and, for `INACTIVE` devices, until the deactivation date (approximated by `UPDATED_AT`). Previously adding a device changed past ✓ into ◐ and retiring a device erased its past results.
+- UI: status selector when editing a Master or device, "แสดงที่ปิดใช้งาน" toggle, buttons disabled while saving, asset code (not the internal ID) in the inspection modal, photo answers shown as links.
+- `destroy()` removes `window.openEquipmentInspectionByQr`, clears the success timer and closes the modal (the page scroll lock no longer sticks after navigating away with a modal open).
+
+Still open (needs a decision): **no module calls `openEquipmentInspectionByQr` / `equipment:qr-scanned`**, so inspections cannot be started from the UI.
+
+Tests: `test/equipment-review.test.js` (9 cases, including the real router run against fake Sheets).
+
+## Editing checklist items (Admin) — 2026-12-02
+
+1. Open **Equipment → Equipment Master** (tab visible to ADMIN only).
+2. In "รายการ Master", the **รายการตรวจ** column shows the item count and version, or "ยังไม่มีรายการตรวจ" (devices of that type cannot be inspected yet).
+3. Press **แก้ไขรายการตรวจ** on the row. Admins can also press **รายการตรวจ** on a device in the branch asset list.
+4. Edit text, add (**เพิ่มข้อตรวจ**), delete (**ลบข้อนี้**) or reorder (↑ ↓). Only the settings of the chosen answer type are shown (choices for SELECT, min/max for NUMBER).
+5. **บันทึกรายการตรวจ** saves a new version. Past inspections keep the old item labels; anyone filling in the old form must scan again.

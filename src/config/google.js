@@ -335,193 +335,7 @@ async function getSheets() {
       );
   }
 
-  const rawSheets = await sheetsPromise;
-
-  // Install the shared request governor once on the API client. Every module
-  // receives this same wrapped client, including modules that call
-  // sheets.spreadsheets.values.get() directly instead of readRows().
-  installCentralGoogleSheetsControls(rawSheets);
-
-  return rawSheets;
-}
-
-/* =====================================================
-   CENTRAL GOOGLE SHEETS CACHE + REQUEST QUEUE
-   ===================================================== */
-
-const READ_CACHE_TTL_MS = Math.max(1000, Number(process.env.GSHEETS_READ_CACHE_TTL_MS || 10000));
-const READ_CACHE_MAX_ENTRIES = Math.max(50, Number(process.env.GSHEETS_READ_CACHE_MAX_ENTRIES || 800));
-const READ_REQUEST_INTERVAL_MS = Math.max(1000, Number(process.env.GSHEETS_READ_INTERVAL_MS || 1250)); // <= 48 starts/minute
-const WRITE_REQUEST_INTERVAL_MS = Math.max(1000, Number(process.env.GSHEETS_WRITE_INTERVAL_MS || 1250));
-const readCache = new Map();
-const readInFlight = new Map();
-const cacheEpochs = new Map();
-let readQueue = Promise.resolve();
-let writeQueue = Promise.resolve();
-let nextReadAt = 0;
-let nextWriteAt = 0;
-let controlsInstalled = false;
-let readRequestCount = 0;
-let writeRequestCount = 0;
-let cacheHitCount = 0;
-
-function stableRequestKey(args) {
-  try { return JSON.stringify(args || {}); } catch (_) { return String(args); }
-}
-
-function isQuotaError(err) {
-  const message = String(err?.message || '').toLowerCase();
-  const status = Number(err?.code || err?.response?.status || err?.status || 0);
-  const reasons = (err?.errors || err?.response?.data?.error?.errors || [])
-    .map(item => String(item?.reason || '').toLowerCase()).join(' ');
-  return status === 429 || (status === 403 && /quota|rate.?limit|user.?rate/i.test(`${message} ${reasons}`)) || /quota exceeded|rate limit exceeded|user rate limit exceeded/.test(message);
-}
-
-function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-
-function enqueueThrottled(kind, operation) {
-  const isRead = kind === 'read';
-  const interval = isRead ? READ_REQUEST_INTERVAL_MS : WRITE_REQUEST_INTERVAL_MS;
-  const run = async () => {
-    const now = Date.now();
-    const nextAt = isRead ? nextReadAt : nextWriteAt;
-    const wait = Math.max(0, nextAt - now);
-    if (wait) await sleep(wait);
-    const startedAt = Date.now();
-    if (isRead) { nextReadAt = startedAt + interval; readRequestCount += 1; }
-    else { nextWriteAt = startedAt + interval; writeRequestCount += 1; }
-    let lastError;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try { return await operation(); }
-      catch (err) {
-        lastError = err;
-        if (!isQuotaError(err) || attempt === 3) throw err;
-        const delay = Math.min(15000, 1500 * (2 ** attempt));
-        console.warn(`⚠️ Google Sheets quota/rate limit; retry ${attempt + 1}/3 after ${delay}ms`);
-        await sleep(delay);
-        const retryNow = Date.now();
-        if (isRead) nextReadAt = Math.max(nextReadAt, retryNow + interval);
-        else nextWriteAt = Math.max(nextWriteAt, retryNow + interval);
-        if (isRead) readRequestCount += 1; else writeRequestCount += 1;
-      }
-    }
-    throw lastError;
-  };
-
-  if (isRead) {
-    const task = readQueue.then(run, run);
-    readQueue = task.catch(() => {});
-    return task;
-  }
-  const task = writeQueue.then(run, run);
-  writeQueue = task.catch(() => {});
-  return task;
-}
-
-function pruneReadCache() {
-  const now = Date.now();
-  for (const [key, item] of readCache) {
-    if (item.expiresAt <= now) readCache.delete(key);
-  }
-  while (readCache.size > READ_CACHE_MAX_ENTRIES) {
-    const oldestKey = readCache.keys().next().value;
-    readCache.delete(oldestKey);
-  }
-}
-
-function invalidateSpreadsheetCache(spreadsheetId) {
-  const id = String(spreadsheetId || '');
-  if (id) cacheEpochs.set(id, (cacheEpochs.get(id) || 0) + 1);
-  // Header metadata is also refreshed after writes/schema changes.
-  if (typeof headerCache !== 'undefined') headerCache.clear();
-  for (const key of readCache.keys()) {
-    if (!id || key.includes(`\"spreadsheetId\":\"${id}\"`)) readCache.delete(key);
-  }
-  for (const key of readInFlight.keys()) {
-    if (!id || key.includes(`\"spreadsheetId\":\"${id}\"`)) readInFlight.delete(key);
-  }
-}
-
-function wrapReadMethod(target, methodName, ttlMs = READ_CACHE_TTL_MS) {
-  if (!target || typeof target[methodName] !== 'function' || target[methodName].__centralSheetsWrapped) return;
-  const original = target[methodName].bind(target);
-  const wrapped = function (...args) {
-    const request = args[0] || {};
-    const key = `${methodName}:${stableRequestKey(request)}`;
-    const spreadsheetId = String(request.spreadsheetId || '');
-    const requestEpoch = cacheEpochs.get(spreadsheetId) || 0;
-    const cached = readCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
-      cacheHitCount += 1;
-      return Promise.resolve(cached.value);
-    }
-    if (readInFlight.has(key)) { cacheHitCount += 1; return readInFlight.get(key); }
-    let pending;
-    pending = enqueueThrottled('read', () => original(...args))
-      .then(result => {
-        // Do not repopulate the cache with a read that began before a write.
-        if (spreadsheetId && (cacheEpochs.get(spreadsheetId) || 0) === requestEpoch) {
-          readCache.set(key, { value: result, expiresAt: Date.now() + ttlMs, spreadsheetId });
-          pruneReadCache();
-        }
-        return result;
-      })
-      .finally(() => {
-        if (readInFlight.get(key) === pending) readInFlight.delete(key);
-      });
-    readInFlight.set(key, pending);
-    return pending;
-  };
-  wrapped.__centralSheetsWrapped = true;
-  target[methodName] = wrapped;
-}
-
-function wrapWriteMethod(target, methodName) {
-  if (!target || typeof target[methodName] !== 'function' || target[methodName].__centralSheetsWrapped) return;
-  const original = target[methodName].bind(target);
-  const wrapped = function (...args) {
-    const request = args[0] || {};
-    return enqueueThrottled('write', () => original(...args)).then(result => {
-      invalidateSpreadsheetCache(request.spreadsheetId);
-      return result;
-    });
-  };
-  wrapped.__centralSheetsWrapped = true;
-  target[methodName] = wrapped;
-}
-
-function installCentralGoogleSheetsControls(sheets) {
-  if (controlsInstalled || !sheets?.spreadsheets) return;
-  const api = sheets.spreadsheets;
-  // Read endpoints used throughout the existing codebase.
-  wrapReadMethod(api, 'get', 30000);
-  wrapReadMethod(api, 'getByDataFilter', 30000);
-  if (api.values) {
-    wrapReadMethod(api.values, 'get');
-    wrapReadMethod(api.values, 'batchGet');
-    wrapReadMethod(api.values, 'batchGetByDataFilter');
-    wrapWriteMethod(api.values, 'append');
-    wrapWriteMethod(api.values, 'update');
-    wrapWriteMethod(api.values, 'batchUpdate');
-    wrapWriteMethod(api.values, 'clear');
-    wrapWriteMethod(api.values, 'batchClear');
-  }
-  // Structural changes (add/delete rows, formatting, sheet creation) also
-  // invalidate all cached reads for the spreadsheet.
-  wrapWriteMethod(api, 'batchUpdate');
-  controlsInstalled = true;
-  console.log('🧠 CENTRAL GOOGLE SHEETS CACHE + QUEUE ENABLED');
-}
-
-function getGoogleSheetsMetrics() {
-  pruneReadCache();
-  return {
-    cacheEntries: readCache.size,
-    cacheHits: cacheHitCount,
-    readRequestsStarted: readRequestCount,
-    writeRequestsStarted: writeRequestCount,
-    pendingReadRequests: readInFlight.size
-  };
+  return sheetsPromise;
 }
 
 /* =====================================================
@@ -587,40 +401,6 @@ async function getHeaders(
   );
 
   return headers;
-}
-
-/* =====================================================
-   ENSURE HEADER
-   เพิ่มคอลัมน์ใหม่ท้าย Header โดยไม่กระทบข้อมูลเดิม
-   ===================================================== */
-async function ensureHeader(sheetName, headerName) {
-  const sheets = await getSheets();
-  const range = `${sheetName}!A1:Z1`;
-  const response = await sheets.spreadsheets.values.get({
-    spreadsheetId: getSpreadsheetId(),
-    range
-  });
-  const headers = (response.data.values || [])[0] || [];
-  const wanted = String(headerName || "").trim().toUpperCase();
-  if (!wanted) throw new Error("Header name is required");
-  if (headers.some(value => String(value || "").trim().toUpperCase() === wanted)) {
-    headerCache.set(sheetName, headers);
-    return false;
-  }
-  if (headers.length >= 26) {
-    throw new Error(`ไม่สามารถเพิ่มคอลัมน์ ${wanted} ใน ${sheetName}: เกินช่วง A:Z`);
-  }
-  const columnNumber = headers.length + 1;
-  const column = columnNumberToLetter(columnNumber);
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: getSpreadsheetId(),
-    range: `${sheetName}!${column}1`,
-    valueInputOption: "RAW",
-    requestBody: { values: [[wanted]] }
-  });
-  headerCache.set(sheetName, [...headers, wanted]);
-  console.log(`[Google Sheets] Added header ${wanted} to ${sheetName}`);
-  return true;
 }
 
 /* =====================================================
@@ -1171,10 +951,6 @@ function resetGoogleAuth() {
   authPromise = null;
 
   sheetsPromise = null;
-  controlsInstalled = false;
-  readCache.clear();
-  readInFlight.clear();
-  cacheEpochs.clear();
 
   console.log(
     "🔄 GOOGLE AUTH CACHE RESET"
@@ -1188,8 +964,6 @@ function resetGoogleAuth() {
 module.exports = {
 
   getSheets,
-
-  ensureHeader,
 
   readRows,
 
@@ -1206,10 +980,6 @@ module.exports = {
   resetGoogleAuth,
 
   getServiceAccountCredentials,
-
-  getGoogleSheetsMetrics,
-
-  invalidateSpreadsheetCache,
 
   sanitizeCellValue
 

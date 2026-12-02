@@ -49,3 +49,17 @@
 .eq-check-options input{width:auto!important;min-height:0!important}
 .eq-modal-subtitle{color:#68827c;font-size:11px;margin:0 0 12px}
 .eq-qr-value{font-size:9px;word-break:break-all}
+
+/* Cards/fields with their own display value must still honour the hidden attribute
+   (the result card is display:flex and previously showed "บันทึกผลสำเร็จ" before saving). */
+.eq-result-card[hidden],.eq-check-card[hidden],.eq-form-field[hidden],.eq-list-card[hidden]{display:none!important}
+.eq-list-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.eq-inline-check{display:flex;align-items:center;gap:6px;font-size:11px;color:#54736c}
+.eq-inline-check input{width:auto!important;min-height:0!important}
+.eq-howto{background:#f0faf7;border:1px solid #cfe9e2;border-radius:12px;padding:11px 14px;margin:0 0 14px;font-size:12px;color:#2f5650}
+.eq-howto ol{margin:6px 0 0;padding-left:20px;line-height:1.9}
+.eq-checklist-editor{border-color:#5db9a8;box-shadow:0 0 0 3px #0f766e14}
+.eq-ci-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.eq-ci-number{font-size:12px;color:#0f766e}
+.eq-ci-actions{display:flex;gap:6px;flex-wrap:wrap}
+.eq-muted{color:var(--eq-muted)}

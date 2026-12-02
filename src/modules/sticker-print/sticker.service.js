@@ -1,5 +1,8 @@
-'use strict';
+const repository =
+  require("./sticker.repository");
 
-const repository = require('./sticker.repository');
+exports.getMovement = async () => {
 
-exports.getMovement = async (branchId) => repository.getMovement(branchId);
+  return await repository.getMovement();
+
+};
