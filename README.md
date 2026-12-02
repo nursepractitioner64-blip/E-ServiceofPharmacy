@@ -25,7 +25,7 @@ git status
 
 git add .
 
-git commit -m "Update Pharmacy Stock Card 15-11-2026 V5_3"
+git commit -m "Update eNursing Smart Care System 2026 Ver 3"
 
 git push
 
