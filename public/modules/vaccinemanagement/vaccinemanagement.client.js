@@ -1,3 +1,4 @@
+import { mountVaccineBranchBadge, mountVaccineBranchAudit } from "../vaccinemaster/vaccine.branch.client.js";
 
 /* =========================================================
    VACCINE MANAGEMENT — STOCK CARD
@@ -1062,6 +1063,12 @@ function init() {
   listen(state.root, "change", onChange);
 
   loadData();
+
+  // แสดงสาขาที่กำลังดู + แจ้งรายการเดิมที่ระบุสาขาไม่ได้
+  mountVaccineBranchBadge({
+    note: "ยอดสต็อกและประวัติในหน้านี้เป็นของสาขานี้เท่านั้น"
+  }).catch(() => {});
+  mountVaccineBranchAudit(document.getElementById("vaccineBranchAudit")).catch(() => {});
 }
 
 function destroy() {

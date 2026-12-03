@@ -1,5 +1,7 @@
 # Vaccine Branch Isolation Fix — V6.1
 
+> **อัปเดต 2026-12-03:** ดู `IMMUNIZATION_MULTIBRANCH.md` — แถวเดิมที่ไม่มี `BRANCH_ID` ตอนนี้ถูกนับตาม `Location` (กติกาเดียวกับ E-StockScan) และแถวที่ระบุสาขาไม่ได้จะแสดงจำนวนในหน้า Immunization แทนการหายไปเฉยๆ ข้อความในหัวข้อ "Important: existing movement rows" ด้านล่างจึงไม่ตรงกับพฤติกรรมปัจจุบันแล้ว
+
 ## What changed
 - Vaccine stock receive/dispense writes now take `BRANCH_ID` from the authenticated server session (`req.authBranchId`). A branch value sent by the browser is not trusted.
 - Vaccine stock balance (`/:code/stock`) and movement history (`/stock/movements`) are filtered to the active branch.

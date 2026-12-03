@@ -51,10 +51,11 @@ test("E-StockScan retains OCR as a fallback when native QR scanning is unavailab
 });
 
 
-test("Vaccine sticker printing reads the same VACCINE_MOVEMENT ledger as DISPENSE", () => {
+test("Inventory sticker printing reads INVENTORY_MOVEMENT and emits SESSION-compatible MOVEMENT_ID QR", () => {
   const repository = read("src/modules/sticker-print/sticker.repository.js");
   const stickerClient = read("src/modules/sticker-print/sticker.js");
-  assert.match(repository, /VACCINE_MOVEMENT!A1:P/);
-  assert.doesNotMatch(repository, /INVENTORY_MOVEMENT/);
-  assert.match(stickerClient, /VACCINE_MOVEMENT/);
+  assert.match(repository, /INVENTORY_MOVEMENT!A:R/);
+  assert.match(stickerClient, /QR payload: MOVEMENT_ID/);
+  assert.match(stickerClient, /item\.MOVEMENT_ID/);
+  assert.doesNotMatch(stickerClient, /item\.CODE \|\| \"\",\s*item\.LOT/);
 });

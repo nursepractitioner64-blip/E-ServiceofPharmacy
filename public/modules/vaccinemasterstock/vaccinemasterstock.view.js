@@ -1,3 +1,4 @@
+import { mountVaccineBranchBadge, getLoadedBranchName } from "../vaccinemaster/vaccine.branch.client.js";
 
 /* =========================================================
    VACCINE MASTER STOCK VIEW
@@ -980,7 +981,7 @@ async function handleAddStockSubmit(event) {
     lot: clean(formData.get("lot")),
     exp: clean(formData.get("exp")),
     user: clean(formData.get("user")),
-    location: clean(formData.get("location")),
+    location: clean(formData.get("location")) || getLoadedBranchName(),
     target: clean(formData.get("target")),
     remark: clean(formData.get("remark"))
   };
@@ -1490,6 +1491,13 @@ async function init() {
   };
 
   bindEvents();
+
+  mountVaccineBranchBadge({
+    root: qs("vaccinemasterstockPage"),
+    note: "รับเข้าและยอดคงเหลือ บันทึก/แสดงเฉพาะสาขานี้",
+    locationInputIds: ["vaccineStockLocation"]
+  }).catch(() => {});
+
   await initialLoad();
 
   console.log("✅ Vaccine Master Stock View Ready");

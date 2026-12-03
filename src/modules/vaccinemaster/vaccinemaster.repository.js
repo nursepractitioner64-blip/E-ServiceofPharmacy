@@ -38,7 +38,8 @@ const {
 
   updateRow,
 
-  deleteRow
+  deleteRow,
+  ensureHeader
 
 } = require("../../config/google");
 
@@ -52,6 +53,28 @@ const MASTER_SHEET = "VACCINE_MASTER";
 
 const MOVEMENT_SHEET = "VACCINE_MOVEMENT";
 const { withSequenceLock } = require("../../utils/running/sequence-lock");
+const branchService = require("../branches/branches.service");
+const {
+  createLocationMatcher,
+  belongsToBranch,
+  summarizeBranchAssignment
+} = require("./vaccine.branch");
+
+/* =========================================================
+   BRANCH MATCHER
+   รวมสาขาที่ปิดใช้งานด้วย เพื่อไม่ให้แถวเดิมของสาขาที่ปิดไปแล้ว
+   ถูกนับเป็นของสาขาอื่นที่ชื่อคล้ายกัน
+\========================================================= */
+async function getLocationMatcher() {
+  const branches = await branchService.listBranches({ includeInactive: true });
+  return createLocationMatcher(branches);
+}
+
+async function getBranchName(branchId) {
+  const branches = await branchService.listBranches({ includeInactive: true });
+  const branch = (branches || []).find(item => String(item.BRANCH_ID || "").trim() === String(branchId || "").trim());
+  return branch ? String(branch.BRANCH_NAME || "").trim() : "";
+}
 const { getBangkokDateParts } = require("../../utils/running/bangkok-date");
 const { maxAnnualSequence, formatAnnualNumber } = require("../../utils/running/annual-number-format");
 
@@ -463,7 +486,9 @@ function normalizeMovement(row = {}) {
 
         )
 
-      )
+      ),
+
+    branchId: clean(getRowValue(row, "BRANCH_ID"))
 
   };
 
@@ -1096,7 +1121,11 @@ function buildVaccineStock(
 
   rows = [],
 
-  code
+  code,
+
+  branchId = "",
+
+  locationToBranchId = null
 
 ) {
 
@@ -1128,9 +1157,8 @@ function buildVaccineStock(
 
     if (
 
-      row.code.toUpperCase() !==
-
-      wanted
+      row.code.toUpperCase() !== wanted ||
+      (branchId && !belongsToBranch(row, branchId, locationToBranchId))
 
     ) {
 
@@ -1270,7 +1298,12 @@ function buildVaccineStock(
 
 \========================================================= */
 
-async function getVaccineStock(code) {
+async function getVaccineStock(code, branchId) {
+
+  // อ่านอย่างเดียว: ไม่เขียน Header ระหว่าง GET (ทำเฉพาะตอนบันทึก)
+  if (!clean(branchId)) {
+    throw new Error("ไม่พบสาขาปฏิบัติงาน กรุณาเลือกสาขาก่อน");
+  }
 
   const wanted =
 
@@ -1290,11 +1323,18 @@ async function getVaccineStock(code) {
 
     );
 
+  const locationToBranchId =
+    await getLocationMatcher();
+
   return buildVaccineStock(
 
     rows,
 
-    wanted
+    wanted,
+
+    branchId,
+
+    locationToBranchId
 
   );
 
@@ -1369,6 +1409,17 @@ async function createVaccineStockUnlocked(
   const remark =
 
     clean(data.remark);
+
+  const branchId = clean(data.branchId);
+
+  if (!branchId) {
+    throw new Error("ไม่พบ BRANCH_ID สำหรับบันทึกรายการวัคซีน");
+  }
+
+  // Location เป็นข้อความอิสระ (เช่น ตู้เย็น/ห้อง) ถ้าเว้นว่างใช้ชื่อสาขา
+  // BRANCH_ID เป็นตัวแยกสาขาจริง ไม่ใช้ Location
+  const finalLocation =
+    location || await getBranchName(branchId);
 
   /* =======================================================
 
@@ -1560,7 +1611,11 @@ async function createVaccineStockUnlocked(
 
         movementRows,
 
-        code
+        code,
+
+        branchId,
+
+        await getLocationMatcher()
 
       );
 
@@ -1726,6 +1781,8 @@ async function createVaccineStockUnlocked(
 
       movementId,
 
+    BRANCH_ID: branchId,
+
     TYPE:
 
       type,
@@ -1780,7 +1837,7 @@ async function createVaccineStockUnlocked(
 
     Location:
 
-      location,
+      finalLocation,
 
     QRCODE:
 
@@ -1807,6 +1864,8 @@ async function createVaccineStockUnlocked(
      SAVE
 
   ======================================================= */
+
+  await ensureHeader(MOVEMENT_SHEET, "BRANCH_ID");
 
   await appendRow(
 
@@ -1872,24 +1931,63 @@ async function createVaccineStock(data = {}) {
 
 
 
-async function getVaccineDispenseHistory() {
-  console.log("[Vaccine Movement] Reading sheet:", MOVEMENT_SHEET);
+async function getVaccineDispenseHistory(branchId) {
+  // ชื่อฟังก์ชันเดิม แต่คืนทุก TYPE (IN/OUT) ของสาขาที่เลือก
+  // หน้า Dashboard/ประวัติใช้กรอง TYPE เอง
+  const selectedBranch = clean(branchId);
+  if (!selectedBranch) {
+    throw new Error("ไม่พบสาขาปฏิบัติงาน กรุณาเลือกสาขาก่อน");
+  }
 
-  const rows = await readRows(MOVEMENT_SHEET);
+  const [rows, locationToBranchId] = await Promise.all([
+    readRows(MOVEMENT_SHEET),
+    getLocationMatcher()
+  ]);
 
-  console.log("[Vaccine Movement] Raw row count:", rows?.length ?? "null");
-  console.log("[Vaccine Movement] First raw row:", rows?.[0] ?? null);
-  console.log(
-    "[Vaccine Movement] Raw headers:",
-    rows?.[0] ? Object.keys(rows[0]) : []
-  );
-
-  return (rows || []).map(normalizeMovement);
+  return (rows || [])
+    .map(normalizeMovement)
+    .filter(row => belongsToBranch(row, selectedBranch, locationToBranchId));
 }
 
+/* =========================================================
+   BRANCH AUDIT
+   สรุปว่าแถวใน VACCINE_MOVEMENT ถูกนับเป็นของสาขาใด
+   - ทุกคน: เห็นจำนวนของสาขาตัวเอง + จำนวนรวมที่ระบุสาขาไม่ได้
+   - Admin: เห็นทุกสาขาและตัวอย่างแถวที่ระบุสาขาไม่ได้
+\========================================================= */
+async function getVaccineBranchAudit({ branchId, isAdmin = false } = {}) {
+  const [rows, branches] = await Promise.all([
+    readRows(MOVEMENT_SHEET),
+    branchService.listBranches({ includeInactive: true })
+  ]);
+  const locationToBranchId = createLocationMatcher(branches);
+  const normalized = (rows || []).map(normalizeMovement);
+  const summary = summarizeBranchAssignment(normalized, locationToBranchId);
+  const headerHasBranchId = Boolean(
+    rows && rows.length &&
+    Object.keys(rows[0]).some(key => String(key).trim().toUpperCase() === "BRANCH_ID")
+  );
+  const names = Object.fromEntries(
+    (branches || []).map(branch => [String(branch.BRANCH_ID || "").trim(), String(branch.BRANCH_NAME || "").trim()])
+  );
+  const current = summary.byBranch[clean(branchId)] || { branchId: clean(branchId), byBranchId: 0, byLocation: 0 };
 
+  const result = {
+    headerHasBranchId,
+    currentBranch: { ...current, branchName: names[current.branchId] || "" },
+    unassignedCount: summary.unassignedCount
+  };
 
+  if (isAdmin) {
+    result.branches = Object.values(summary.byBranch).map(item => ({
+      ...item,
+      branchName: names[item.branchId] || ""
+    }));
+    result.unassignedSample = summary.unassignedSample;
+  }
 
+  return result;
+}
 
 module.exports = {
   getVaccineMaster,
@@ -1905,6 +2003,7 @@ module.exports = {
   buildNextStockRefNo,
   buildNextMovementId,
   createVaccineStock,
+  getVaccineBranchAudit,
 
   // ประวัติการจ่ายวัคซีน TYPE = OUT
   getVaccineDispenseHistory

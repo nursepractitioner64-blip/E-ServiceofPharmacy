@@ -1,3 +1,4 @@
+import { mountVaccineBranchBadge, getLoadedBranchName } from "../vaccinemaster/vaccine.branch.client.js";
 
 /*
  * Vaccination Records - Vaccine Dispense
@@ -486,7 +487,7 @@ async function onSubmit(event) {
     exp: clean($("vrExp")?.dataset?.exp),
 
     user: clean($("vrUser")?.value),
-    location: clean($("vrLocation")?.value),
+    location: clean($("vrLocation")?.value) || getLoadedBranchName(),
     target: clean($("vrTarget")?.value),
     remark: clean($("vrRemark")?.value)
   };
@@ -781,6 +782,12 @@ export async function init() {
     console.warn("Vaccination Records view not found");
     return;
   }
+
+  mountVaccineBranchBadge({
+    root: $("invPage"),
+    note: "การจ่ายวัคซีนและประวัติในหน้านี้เป็นของสาขานี้เท่านั้น",
+    locationInputIds: ["vrLocation"]
+  }).catch(() => {});
 
   listen(
     $("openVaccineDispenseBtn"),

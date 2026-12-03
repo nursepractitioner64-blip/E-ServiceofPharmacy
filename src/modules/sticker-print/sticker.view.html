@@ -41,8 +41,23 @@ h1 {
 
 .toolbar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   margin-bottom: 15px;
+}
+
+.toolbar label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.toolbar select {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2937;
 }
 
 button {
@@ -111,10 +126,16 @@ th {
 
 /* =====================================================
  * PRINT AREA
- *
- * 1 sheet = 88 x 58 mm
- * 2 labels = 29 mm each
+ * One physical sheet contains two labels stacked vertically.
+ * 88 x 58 mm -> two labels, 88 x 29 mm each (existing working size)
+ * 80 x 50 mm -> two labels, 80 x 25 mm each
 ===================================================== */
+
+:root {
+  --sticker-width: 88mm;
+  --sticker-height: 29mm;
+  --sticker-sheet-height: 58mm;
+}
 
 #printArea {
   display: block;
@@ -123,59 +144,53 @@ th {
 }
 
 .sheet {
-  width: 88mm;
-  height: 58mm;
+  width: var(--sticker-width);
+  height: var(--sticker-sheet-height);
   margin: 0;
   padding: 0;
-
   display: flex;
   flex-direction: column;
-
   overflow: hidden;
   background: #fff;
-
   break-after: page;
   page-break-after: always;
 }
 
 .label {
-  width: 88mm;
-  height: 29mm;
-
-  flex: 0 0 29mm;
-
+  width: var(--sticker-width);
+  height: var(--sticker-height);
+  flex: 0 0 var(--sticker-height);
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-
   padding: 1.5mm;
-
+  gap: 1mm;
   overflow: hidden;
-
+  background: #fff;
   border-bottom: .5px dashed #000;
 }
 
-.label:last-child {
-  border-bottom: none;
-}
+.label:last-child { border-bottom: none; }
 
 .left {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
   padding-right: 1mm;
+  overflow: hidden;
 }
 
 .code {
   font-size: 14px;
   font-weight: bold;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .name {
   margin-top: 1mm;
   font-size: 10px;
   line-height: 1.2;
-
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -186,41 +201,73 @@ th {
   margin-top: .8mm;
   font-size: 10px;
   line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 
 .right {
   width: 25mm;
   flex: 0 0 25mm;
-
   text-align: center;
 }
 
 .qr {
   display: block;
-
   width: 21mm;
   height: 21mm;
-
   margin: 0 auto;
-
   object-fit: contain;
 }
 
 .user {
   margin-top: .5mm;
-
   font-size: 6px;
   line-height: 1;
-
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* Compact typography and QR geometry for the shorter 80 x 50 mm sheet. */
+#printArea[data-sticker-size="80x50"] .label {
+  padding: 1mm;
+  gap: .7mm;
+}
 
-/* =====================================================
- * PRINT MODE
-===================================================== */
+#printArea[data-sticker-size="80x50"] .code {
+  font-size: 11px;
+  line-height: 1.05;
+}
+
+#printArea[data-sticker-size="80x50"] .name {
+  margin-top: .45mm;
+  font-size: 8px;
+  line-height: 1.05;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#printArea[data-sticker-size="80x50"] .lot,
+#printArea[data-sticker-size="80x50"] .exp {
+  margin-top: .45mm;
+  font-size: 8px;
+  line-height: 1.05;
+}
+
+#printArea[data-sticker-size="80x50"] .right {
+  width: 19mm;
+  flex: 0 0 19mm;
+}
+
+#printArea[data-sticker-size="80x50"] .qr {
+  width: 17mm;
+  height: 17mm;
+}
+
+#printArea[data-sticker-size="80x50"] .user {
+  margin-top: .3mm;
+  font-size: 5px;
+  line-height: 1;
+}
 
 @page {
   size: 88mm 58mm;
@@ -228,41 +275,32 @@ th {
 }
 
 @media print {
-
-  html,
-  body {
-    width: 88mm;
+  html, body {
     margin: 0 !important;
     padding: 0 !important;
     background: #fff;
   }
 
-  body * {
-    visibility: hidden;
-  }
-
-  #printArea,
-  #printArea * {
-    visibility: visible;
-  }
+  body * { visibility: hidden; }
+  #printArea, #printArea * { visibility: visible; }
 
   #printArea {
     position: absolute;
     left: 0;
     top: 0;
-    width: 88mm;
-  }
-
-  .sheet {
+    width: var(--sticker-width, 88mm);
     margin: 0;
+    padding: 0;
   }
 
-  .toolbar,
-  .table-wrap,
-  h1,
-  .searchbar {
-    display: none !important;
+  .sheet { margin: 0; padding: 0; }
+  .sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
+
+  .label { flex-shrink: 0; }
+  .toolbar, .table-wrap, h1, .searchbar { display: none !important; }
 }
 </style>
 </head>
@@ -275,6 +313,11 @@ th {
     <h1>พิมพ์สติกเกอร์ยา</h1>
 
     <div class="toolbar">
+      <label for="stickerSize">ขนาดสติกเกอร์</label>
+      <select id="stickerSize" aria-label="เลือกขนาดสติกเกอร์">
+        <option value="88x58">88 × 58 mm</option>
+        <option value="80x50">80 × 50 mm</option>
+      </select>
       <button id="printBtn" type="button">
         พิมพ์รายการที่เลือก
       </button>
@@ -300,6 +343,7 @@ th {
                 title="เลือกทั้งหมด"
               >
             </th>
+            <th>MOVEMENT_ID</th>
             <th>CODE</th>
             <th>NAME</th>
             <th>LOT</th>

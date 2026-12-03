@@ -22,7 +22,11 @@ test("vaccine controller uses the authenticated branch, never a client-supplied 
 
 test("vaccine movements persist BRANCH_ID and stock/history are filtered by branch", () => {
   assert.match(repository, /BRANCH_ID:\s*branchId/);
-  assert.match(repository, /row\.branchId !== clean\(branchId\)/);
-  assert.match(repository, /filter\(row => row\.branchId === selectedBranch\)/);
+  // one shared rule (vaccine.branch.js): BRANCH_ID first, legacy rows by Location
+  assert.match(repository, /branchId && !belongsToBranch\(row, branchId, locationToBranchId\)/);
+  assert.match(repository, /filter\(row => belongsToBranch\(row, selectedBranch, locationToBranchId\)\)/);
   assert.match(repository, /ensureHeader\(MOVEMENT_SHEET,\s*"BRANCH_ID"\)/);
+  // GET paths no longer write the header row
+  const getStock = repository.slice(repository.indexOf("async function getVaccineStock"), repository.indexOf("async function createVaccineStockUnlocked"));
+  assert.doesNotMatch(getStock, /ensureHeader/);
 });

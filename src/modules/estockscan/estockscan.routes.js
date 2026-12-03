@@ -2,7 +2,9 @@
 const router = require("express").Router();
 const crypto = require("crypto");
 const { requireAuth, requireBranch } = require("../auth/auth.middleware");
-const { getSheets, getSpreadsheetId } = require("../../config/google");
+const { getSheets, getSpreadsheetId, ensureHeader } = require("../../config/google");
+const { withSequenceLock } = require("../../utils/running/sequence-lock");
+const { createLocationMatcher, belongsToBranch } = require("../vaccinemaster/vaccine.branch");
 const inventoryRepository = require("../dispense/dispense.repository");
 const branchService = require("../branches/branches.service");
 
@@ -35,7 +37,7 @@ async function values(range) {
   return result.data.values || [];
 }
 
-async function ensureHeaders(sheetName, expected) {
+async function ensureHeaders(sheetName, expected, { requirePrefix = true } = {}) {
   const sheets = await getSheets();
   const meta = await sheets.spreadsheets.get({
     spreadsheetId: getSpreadsheetId(),
@@ -67,8 +69,10 @@ async function ensureHeaders(sheetName, expected) {
     });
     return;
   }
-  const matches = expected.every((h, i) => actual[i] === h);
-  if (!matches) {
+  // เทียบแบบไม่สนตัวพิมพ์: ชีตจริงใช้ "Location" แต่ค่าที่อ่านถูกแปลงเป็นตัวใหญ่
+  const matches = expected.every((h, i) => actual[i] === clean(h).toUpperCase());
+  const containsAll = expected.every(h => actual.includes(clean(h).toUpperCase()));
+  if (requirePrefix ? !matches : !containsAll) {
     const error = new Error(`${sheetName} มี Header ไม่ตรงกับโครงสร้างที่ระบบต้องใช้ จึงหยุดเพื่อป้องกันการเขียนผิดคอลัมน์`);
     error.status = 409;
     error.code = "SHEET_HEADER_MISMATCH";
@@ -223,43 +227,71 @@ function nextMovementSequence(rows, columnIndex, prefix, year) {
   return max + 1;
 }
 
-function branchLocationMatches(location, branchName) {
-  const loc = normalizeName(location);
-  const branch = normalizeName(branchName);
-  return Boolean(loc && branch && (loc === branch || loc.includes(branch)));
-}
+const VACCINE_MOVEMENT_REQUIRED = ["MOVEMENT_ID", "TYPE", "REF_NO", "CODE", "NAME", "QTY", "UNIT", "LOT", "EXP"];
 
-async function getBranchVaccineMovements(branchId) {
-  const branches = await branchService.listBranches({ includeInactive: false });
-  const branch = (branches || []).find(x => clean(x.BRANCH_ID) === clean(branchId));
-  if (!branch) throw new Error("ไม่พบสาขาที่กำลังใช้งาน");
-  const rows = await values("VACCINE_MOVEMENT!A:P");
-  if (!rows.length) return { branch, rows: [], rawRows: rows };
+function mapVaccineMovementRows(rows) {
   const headers = (rows[0] || []).map(x => clean(x).replace(/^\uFEFF/, "").toUpperCase());
   const index = Object.fromEntries(headers.map((h, i) => [h, i]));
-  const required = ["MOVEMENT_ID", "TYPE", "REF_NO", "CODE", "NAME", "QTY", "UNIT", "LOT", "EXP", "LOCATION"];
-  const missing = required.filter(h => index[h] === undefined);
+  const missing = VACCINE_MOVEMENT_REQUIRED.filter(h => index[h] === undefined);
   if (missing.length) {
     const error = new Error(`VACCINE_MOVEMENT ขาดคอลัมน์: ${missing.join(", ")}`);
     error.status = 409;
     throw error;
   }
+  const at = (row, name) => index[name] === undefined ? "" : row[index[name]];
   const mapped = rows.slice(1).map(row => ({
-    movementId: clean(row[index.MOVEMENT_ID]), type: normalizeMovementType(row[index.TYPE]),
-    refNo: clean(row[index.REF_NO]), date: clean(row[index.DATE]), code: clean(row[index.CODE]),
-    name: clean(row[index.NAME]), qty: numeric(row[index.QTY]), unit: clean(row[index.UNIT]),
-    lot: clean(row[index.LOT]), exp: clean(row[index.EXP]), target: clean(row[index.TARGET]),
-    user: clean(row[index.USER]), time: clean(row[index.TIME]), remark: clean(row[index.REMARK]),
-    location: clean(row[index.LOCATION]), qrcode: clean(row[index.QRCODE])
-  })).filter(row => row.code && row.lot && branchLocationMatches(row.location, branch.BRANCH_NAME));
-  return { branch, rows: mapped, rawRows: rows };
+    movementId: clean(at(row, "MOVEMENT_ID")), type: normalizeMovementType(at(row, "TYPE")),
+    refNo: clean(at(row, "REF_NO")), date: clean(at(row, "DATE")), code: clean(at(row, "CODE")),
+    name: clean(at(row, "NAME")), qty: numeric(at(row, "QTY")), unit: clean(at(row, "UNIT")),
+    lot: clean(at(row, "LOT")), exp: clean(at(row, "EXP")), target: clean(at(row, "TARGET")),
+    user: clean(at(row, "USER")), time: clean(at(row, "TIME")), remark: clean(at(row, "REMARK")),
+    location: clean(at(row, "LOCATION")), qrcode: clean(at(row, "QRCODE")),
+    branchId: clean(at(row, "BRANCH_ID"))
+  }));
+  return { headers, mapped };
+}
+
+async function getBranchVaccineMovements(branchId) {
+  const allBranches = await branchService.listBranches({ includeInactive: true });
+  const branch = (allBranches || []).find(x =>
+    clean(x.BRANCH_ID) === clean(branchId) && clean(x.STATUS || "ACTIVE").toUpperCase() !== "INACTIVE"
+  );
+  if (!branch) throw new Error("ไม่พบสาขาที่กำลังใช้งาน");
+  // อ่าน A:Z เพื่อให้เห็นคอลัมน์ BRANCH_ID ที่ต่อท้าย (เดิมอ่านแค่ A:P)
+  const rows = await values("VACCINE_MOVEMENT!A:Z");
+  if (!rows.length) return { branch, rows: [], allRows: [], rawRows: rows, headers: [] };
+  const { headers, mapped } = mapVaccineMovementRows(rows);
+  const locationToBranchId = createLocationMatcher(allBranches);
+  const branchRows = mapped.filter(row =>
+    row.code && row.lot && belongsToBranch(row, branch.BRANCH_ID, locationToBranchId)
+  );
+  return { branch, rows: branchRows, allRows: mapped, rawRows: rows, headers };
+}
+
+async function ensureVaccineMovementHeaders() {
+  await ensureHeaders("VACCINE_MOVEMENT", VACCINE_MOVEMENT_HEADERS, { requirePrefix: false });
+  await ensureHeader("VACCINE_MOVEMENT", "BRANCH_ID");
+  const headerRow = await values("VACCINE_MOVEMENT!A1:Z1");
+  const headers = (headerRow[0] || []).map(x => clean(x).replace(/^\uFEFF/, "").toUpperCase());
+  const missing = [...VACCINE_MOVEMENT_REQUIRED, "BRANCH_ID"].filter(h => !headers.includes(h));
+  if (missing.length) {
+    const error = new Error(`VACCINE_MOVEMENT ขาดคอลัมน์: ${missing.join(", ")}`);
+    error.status = 409;
+    error.code = "SHEET_HEADER_MISMATCH";
+    throw error;
+  }
+  return headers;
+}
+
+function rowByHeaders(headers, record) {
+  return headers.map(header => (header && record[header] !== undefined ? record[header] : ""));
 }
 
 async function availableLots(medicineName, branchId) {
   const targetName = clean(medicineName);
   const targetNorm = normalizeName(targetName);
   if (!targetNorm) return [];
-  const { rows } = await getBranchVaccineMovements(branchId);
+  const { rows, allRows } = await getBranchVaccineMovements(branchId);
   const incoming = rows.filter(row => row.type === "IN" && row.lot);
   const inventoryNames = [...new Set(incoming.map(row => row.name).filter(Boolean))];
   const aliases = new Map([
@@ -302,7 +334,9 @@ async function availableLots(medicineName, branchId) {
     if (row.type === "IN") item.balance += Math.abs(row.qty);
     if (row.type === "OUT") item.balance -= Math.abs(row.qty);
   }
-  const outRefs = new Set(rows.filter(row => row.type === "OUT" && row.refNo).map(row => row.refNo));
+  // REF_NO ที่มีรายการ OUT ใน VACCINE_MOVEMENT แล้ว (ทุกสาขา) ไม่ต้องหักซ้ำจาก INVENTORY_DISPENSE
+  // เดิมใช้เฉพาะ OUT ของสาขานี้ ทำให้การจ่ายของสาขาอื่นที่ Lot เดียวกันถูกหักจากสาขานี้ด้วย
+  const outRefs = new Set((allRows || rows).filter(row => row.type === "OUT" && row.refNo).map(row => row.refNo));
   const details = await values("INVENTORY_DISPENSE!A:L").catch(() => []);
   if (details.length > 1) {
     const header = details[0].map(x => clean(x).toUpperCase());
@@ -611,7 +645,8 @@ router.get("/dispense/lots", requireAuth, requireBranch, async (req, res) => {
 
 
 router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
-  return withDispenseLock(async () => {
+  // ใช้ lock เดียวกับหน้าสต็อกวัคซีน (VMI/RCOUT ใน VACCINE_MOVEMENT) เพื่อไม่ให้เลขซ้ำ
+  return withDispenseLock(() => withSequenceLock("VACCINE_MOVEMENT:annual-running", async () => {
     try {
       const data = {
         patient_name: clean(req.body?.patient_name),
@@ -624,7 +659,7 @@ router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
       if (validationError) return res.status(400).json({ success: false, message: validationError });
       if (!data.lot) return res.status(400).json({ success: false, message: "กรุณาเลือก Lot" });
 
-      await ensureHeaders("VACCINE_MOVEMENT", VACCINE_MOVEMENT_HEADERS);
+      const movementHeaders = await ensureVaccineMovementHeaders();
       await ensureHeaders("INVENTORY_DISPENSE", DISPENSE_DETAIL_HEADERS);
       const { branch, rows: branchMovements, rawRows: movementRows } =
         await getBranchVaccineMovements(req.authBranchId);
@@ -696,9 +731,11 @@ router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
       }
 
       const { year, yearMonth } = getBangkokYearMonth();
-      const movementSequence = nextMovementSequence(movementRows, 0, "VMI", year);
+      const movementIdColumn = Math.max(0, movementHeaders.indexOf("MOVEMENT_ID"));
+      const refNoColumn = Math.max(0, movementHeaders.indexOf("REF_NO"));
+      const movementSequence = nextMovementSequence(movementRows, movementIdColumn, "VMI", year);
       const detailSequence = nextMovementSequence(detailRows, 1, "RCOUT", year);
-      const movementRefSequence = nextMovementSequence(movementRows, 2, "RCOUT", year);
+      const movementRefSequence = nextMovementSequence(movementRows, refNoColumn, "RCOUT", year);
       const sequence = Math.max(detailSequence, movementRefSequence);
       const movementId = `VMI${yearMonth}-${String(movementSequence).padStart(5, "0")}`;
       const refNo = `RCOUT${yearMonth}-${String(sequence).padStart(5, "0")}`;
@@ -710,11 +747,14 @@ router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
       const userName = clean(req.authUser?.fullName || req.authUser?.username);
       const movementQrCode = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(movementId)}`;
 
-      const movementRow = [
-        movementId, "OUT", refNo, movementDate, selected.code, selected.name || data.medicine_name,
-        data.dose_count, selected.unit || "dose", selected.lot, expSerial, patientTarget,
-        userName, timestamp, "", branch.BRANCH_NAME, movementQrCode
-      ];
+      const movementRow = rowByHeaders(movementHeaders, {
+        MOVEMENT_ID: movementId, TYPE: "OUT", REF_NO: refNo, DATE: movementDate,
+        CODE: selected.code, NAME: selected.name || data.medicine_name,
+        QTY: data.dose_count, UNIT: selected.unit || "dose", LOT: selected.lot, EXP: expSerial,
+        TARGET: patientTarget, USER: userName, TIME: timestamp, REMARK: "",
+        LOCATION: branch.BRANCH_NAME, QRCODE: movementQrCode,
+        BRANCH_ID: clean(branch.BRANCH_ID)
+      });
       const detailRow = [
         requestId, refNo, data.patient_name, data.hn, data.medicine_name,
         data.dose_count, selected.lot, expSerial, selected.code, userName,
@@ -768,7 +808,7 @@ router.post("/dispense", requireAuth, requireBranch, async (req, res) => {
       console.error("ESTOCKSCAN DISPENSE SAVE:", err);
       return res.status(err.status || 500).json({ success: false, message: err.message || "บันทึกการจ่ายยาไม่สำเร็จ" });
     }
-  });
+  }));
 });
 
 module.exports = router;

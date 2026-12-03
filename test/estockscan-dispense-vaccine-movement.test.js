@@ -9,7 +9,8 @@ const read = file => fs.readFileSync(path.join(root, file), "utf8");
 test("E-StockScan Quick Access DISPENSE reads LOT and stock from VACCINE_MOVEMENT", () => {
   const routes = read("src/modules/estockscan/estockscan.routes.js");
   const lotsBlock = routes.slice(routes.indexOf("async function getBranchVaccineMovements"), routes.indexOf("function withSessionLock"));
-  assert.match(lotsBlock, /values\("VACCINE_MOVEMENT!A:P"\)/);
+  // A:Z so the BRANCH_ID column appended after QRCODE is read (2026-12-03)
+  assert.match(lotsBlock, /values\("VACCINE_MOVEMENT!A:Z"\)/);
   assert.match(lotsBlock, /VACCINE_MOVEMENT ขาดคอลัมน์/);
   assert.match(lotsBlock, /row\.type === "IN"/);
   assert.match(lotsBlock, /row\.type === "OUT"/);
@@ -26,12 +27,13 @@ test("E-StockScan Quick Access DISPENSE saves OUT to VACCINE_MOVEMENT and detail
   assert.doesNotMatch(dispensePost, /createEStockScanDispense|INVENTORY_MOVEMENT/);
 });
 
-test("E-StockScan DISPENSE keeps branch protection using VACCINE_MOVEMENT Location", () => {
+test("E-StockScan DISPENSE keeps branch protection (BRANCH_ID, legacy rows by Location)", () => {
   const routes = read("src/modules/estockscan/estockscan.routes.js");
   assert.match(routes, /requireAuth, requireBranch/);
   assert.match(routes, /branchService\.listBranches/);
-  assert.match(routes, /branchLocationMatches/);
-  assert.match(routes, /branch\.BRANCH_NAME/);
+  assert.match(routes, /belongsToBranch\(row, branch\.BRANCH_ID, locationToBranchId\)/);
+  assert.match(routes, /BRANCH_ID: clean\(branch\.BRANCH_ID\)/);
+  assert.match(routes, /LOCATION: branch\.BRANCH_NAME/);
 });
 
 test("E-StockScan DISPENSE client identifies VACCINE_MOVEMENT as LOT source", () => {

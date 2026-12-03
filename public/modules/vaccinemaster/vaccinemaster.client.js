@@ -16,6 +16,7 @@
 ========================================================= */
 
 import VM from "./vaccinemaster.shared.js";
+import { mountVaccineBranchBadge } from "./vaccine.branch.client.js";
 
 import "./vaccinemaster.modals.js";
 import "./vaccinemaster.api.js";
@@ -61,6 +62,11 @@ async function init() {
   console.log(
     "✅ #vaccinemasterPage FOUND"
   );
+
+  mountVaccineBranchBadge({
+    root: page,
+    note: "ข้อมูลวัคซีน (รหัส/ชื่อ) ใช้ร่วมกันทุกสาขา · ยอดคงเหลือแสดงเฉพาะสาขานี้"
+  }).catch(() => {});
 
 
   /* =====================================================

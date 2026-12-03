@@ -8,7 +8,7 @@ const express = require("express");
 const router =
   express.Router();
 
-const { requireAuth, requireAdmin } =
+const { requireAuth, requireAdmin, requireBranch } =
   require("../auth/auth.middleware");
 
 
@@ -73,10 +73,21 @@ router.get(
 
 router.get(
   "/stock/movements",
+  requireBranch,
   controller.getVaccineDispenseHistory
 );
 
 
+/* =========================================================
+   BRANCH AUDIT (สรุปการแยกสาขาของ VACCINE_MOVEMENT)
+   GET /api/vaccine-master/stock/branch-audit
+   ต้องวางก่อน /:code
+========================================================= */
+router.get(
+  "/stock/branch-audit",
+  requireBranch,
+  controller.getVaccineBranchAudit
+);
 /* =========================================================
    CREATE STOCK MOVEMENT
    POST /api/vaccine-master/stock
@@ -84,6 +95,7 @@ router.get(
 
 router.post(
   "/stock",
+  requireBranch,
   controller.createVaccineStock
 );
 
@@ -95,6 +107,7 @@ router.post(
 
 router.get(
   "/:code/stock",
+  requireBranch,
   controller.getVaccineStock
 );
 

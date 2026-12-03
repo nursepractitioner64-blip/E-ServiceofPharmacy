@@ -33,8 +33,8 @@ test("DISPENSE reads and writes VACCINE_MOVEMENT with INVENTORY_DISPENSE detail"
   const routes = read("src/modules/estockscan/estockscan.routes.js");
   const lots = routes.slice(routes.indexOf("async function getBranchVaccineMovements"), routes.indexOf("function withSessionLock"));
   const dispense = routes.slice(routes.indexOf('router.post("/dispense"'), routes.indexOf("module.exports = router"));
-  assert.match(lots, /VACCINE_MOVEMENT!A:P/);
-  assert.match(lots, /branchLocationMatches/);
+  assert.match(lots, /VACCINE_MOVEMENT!A:Z/);
+  assert.match(lots, /belongsToBranch/);
   assert.match(dispense, /appendCells/);
   assert.match(dispense, /VACCINE_MOVEMENT/);
   assert.match(dispense, /INVENTORY_DISPENSE/);

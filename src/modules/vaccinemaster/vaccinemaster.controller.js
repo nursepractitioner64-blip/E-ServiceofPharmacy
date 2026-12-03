@@ -804,7 +804,9 @@ const data =
 
   await service.getVaccineStock(
 
-    code
+    code,
+
+    req.authBranchId
 
   );
 
@@ -1232,7 +1234,9 @@ const result =
 
     target,
 
-    remark
+    remark,
+
+    branchId: req.authBranchId
 
   });
 
@@ -1379,7 +1383,7 @@ async function getVaccineMasterByCode(req, res) {
 
 async function getVaccineDispenseHistory(req, res) {
   try {
-    const data = await service.getVaccineDispenseHistory();
+    const data = await service.getVaccineDispenseHistory(req.authBranchId);
 
     return res.json({
       success: true,
@@ -1401,7 +1405,28 @@ async function getVaccineDispenseHistory(req, res) {
 
 
 
+/* =========================================================
+   VACCINE MOVEMENT BRANCH AUDIT
+   GET /api/vaccine-master/stock/branch-audit
+========================================================= */
+async function getVaccineBranchAudit(req, res) {
+  try {
+    const data = await service.getVaccineBranchAudit({
+      branchId: req.authBranchId,
+      isAdmin: req.authUser?.role === "ADMIN"
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    console.error("❌ getVaccineBranchAudit:", error?.message || error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "ไม่สามารถตรวจสอบการแยกสาขาของรายการวัคซีนได้"
+    });
+  }
+}
+
 module.exports = {
+  getVaccineBranchAudit,
   getVaccineMaster,
   getVaccineMasterByCode,
   createVaccineMaster,
