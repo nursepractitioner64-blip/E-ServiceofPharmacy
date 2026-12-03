@@ -9,7 +9,7 @@
 
 <div class="camera-box">
 
-<video id="camera" autoplay playsinline muted></video>
+<video id="camera" class="hidden" autoplay playsinline muted></video>
 
 <div id="cameraPlaceholder" class="camera-placeholder">กด “เปิดกล้อง” เพื่อสแกน Sticker</div>
 
@@ -21,15 +21,13 @@
 
 <button id="startCamera" class="btn primary" type="button">📷 เปิดกล้อง</button>
 
-<button id="scanQrSticker" class="btn secondary" type="button" disabled>🔎 สแกน QR Sticker</button>
-
-<button id="captureSticker" class="btn secondary" type="button" disabled>📸 อ่าน Sticker (OCR)</button>
+<button id="captureSticker" class="btn secondary" type="button" disabled>📸 อ่าน Sticker</button>
 
 <button id="stopCamera" class="btn secondary" type="button" disabled>⏹ หยุด</button>
 
 </div>
 
-<p id="scanHint" class="status">สแกน QR จากสติกเกอร์เพื่อค้นหา CODE / LOT / EXP ใน VACCINE_MOVEMENT หรือใช้ OCR อ่านข้อความบนสติกเกอร์</p>
+<p id="scanHint" class="status">Sticker ไม่มี QR — ระบบจะถ่ายภาพแล้วใช้ OCR อ่านข้อมูล</p>
 
 <div id="ocrProgress" class="ocr-progress"><div id="ocrBar"></div></div>
 

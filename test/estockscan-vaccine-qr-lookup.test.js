@@ -29,11 +29,10 @@ test("QR lookup is branch-scoped and calculates remaining stock from VACCINE_MOV
   assert.match(lookup, /VACCINE_MOVEMENT/);
 });
 
-test("DISPENSE submits the exact CODE + LOT + EXP resolved from the QR", () => {
+test("DISPENSE submits the exact CODE + LOT + EXP of the Lot the checker selected", () => {
   const client = read("public/modules/estockscan/dispense.client.js");
   const routes = read("src/modules/estockscan/estockscan.routes.js");
-  assert.match(client, /import \{ getDispenseItem, getDispenseLots, submitDispense \}/);
-  assert.match(client, /getDispenseItem\(value\)/);
+  assert.match(client, /import \{ getDispenseLots, submitDispense \}/);
   assert.match(client, /code: selectedLot\.code/);
   assert.match(client, /exp: selectedLot\.exp/);
   assert.match(routes, /requestedCode/);
@@ -41,13 +40,18 @@ test("DISPENSE submits the exact CODE + LOT + EXP resolved from the QR", () => {
   assert.match(routes, /row\.code\.toUpperCase\(\) === requestedCode/);
 });
 
-test("E-StockScan retains OCR as a fallback when native QR scanning is unavailable", () => {
+// 2026-12-03: หน้า DISPENSE ทำงานแบบ E-StockScan Ver3 (Sticker ไม่มี QR → OCR)
+// ปุ่ม QR เดิมอ้างตัวแปรที่ไม่ได้ประกาศ ทำให้ OCR ที่อ่านสำเร็จแสดงผลว่าไม่สำเร็จ
+test("E-StockScan DISPENSE reads the sticker by OCR like E-StockScan Ver3", () => {
   const client = read("public/modules/estockscan/dispense.client.js");
   const view = read("public/views/estockscan-dispense.html");
-  assert.match(client, /BarcodeDetector/);
   assert.match(client, /parseStickerText/);
-  assert.match(view, /scanQrSticker/);
-  assert.match(view, /captureSticker/);
+  assert.match(client, /Tesseract\.createWorker\("tha\+eng"/);
+  assert.match(view, /id="startCamera"/);
+  assert.match(view, /id="captureSticker"/);
+  assert.match(view, /id="stopCamera"/);
+  assert.doesNotMatch(view, /scanQrSticker/);
+  assert.doesNotMatch(client, /\bqr(?:Busy|Frame|Detector)\s*=/);
 });
 
 
